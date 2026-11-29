@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.nursallahh.videofetcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0-android"
+        versionCode = 3
+        versionName = "0.3.0-android"
     }
 
     // F11: "lite" (varsayılan, MIT, Play uyumlu) yt-dlp içermez. "full" youtubedl-android (GPL-3.0) ekler;
@@ -44,7 +44,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
         jniLibs.useLegacyPackaging = true // youtubedl-android (full) yerel ikilileri dosya sistemine açılmalı

@@ -28,8 +28,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.net.URLEncoder
 
-/** UI B: alt gezinme Bul / Sıra / Dosyalar; B2 seçenekleri ve ayarlar tam ekran katman. */
-enum class Tab { Find, Queue, Files }
+/** UI A "Kızıl Sahne": sol menü + tam ekran tarayıcı; indirme seçenekleri ve ayarlar tam ekran katman. */
+/** UI A: sol menüdeki bölümler. Tarayıcı (Find) hep bileşimde kalır, diğerleri onun üstüne açılır. */
+enum class Tab { Find, Queue, Files, Bookmarks, History }
 enum class Overlay { None, Options, Settings }
 
 /** B2 ekranının taslak seçimleri. */
@@ -81,7 +82,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var generation = 0L
     private var analyzeJob: Job? = null
 
+    /** İş başına anlık hız (bayt/sn), saniyede bir örneklenir. */
+    private val _speeds = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val speeds: StateFlow<Map<String, Long>> = _speeds.asStateFlow()
+    /** Son 12 saniyenin toplam hızı (yönetim panelindeki küçük grafik). */
+    private val _speedHistory = MutableStateFlow<List<Long>>(emptyList())
+    val speedHistory: StateFlow<List<Long>> = _speedHistory.asStateFlow()
+
     init {
+        viewModelScope.launch {
+            var last = emptyMap<String, Pair<Long, Long>>() // id -> (bayt, zaman)
+            val smooth = HashMap<String, Double>()
+            while (true) {
+                val now = System.currentTimeMillis()
+                val running = jobs.value.filter { it.state in JobRecord.RUNNING }
+                val next = HashMap<String, Long>()
+                running.forEach { j ->
+                    val prev = last[j.id]
+                    if (prev != null && now > prev.second && j.downloadedBytes >= prev.first) {
+                        val inst = (j.downloadedBytes - prev.first) * 1000.0 / (now - prev.second)
+                        val v = smooth[j.id]?.let { it * 0.6 + inst * 0.4 } ?: inst
+                        smooth[j.id] = v; next[j.id] = v.toLong()
+                    }
+                }
+                smooth.keys.retainAll(running.map { it.id }.toSet())
+                last = running.associate { it.id to (it.downloadedBytes to now) }
+                _speeds.value = next
+                _speedHistory.value = (_speedHistory.value + next.values.sum()).takeLast(12)
+                kotlinx.coroutines.delay(1000)
+            }
+        }
         // F10: son açık sekmeyi geri yükle
         browserStore.active()?.let { t -> _ui.update { it.copy(browserUrl = t.url, address = t.url) } }
     }
@@ -265,6 +295,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val o = draftOptions() ?: return
         when (graph.coordinator.enqueue(c, o, toFront = now)) {
             is EnqueueResult.Added -> { _ui.update { it.copy(overlay = Overlay.None, tab = Tab.Queue) }; showMessage(if (now) "İndirme başlıyor" else "Sıraya eklendi") }
+            EnqueueResult.Duplicate -> showMessage("Bu video zaten sırada ya da iniyor")
+        }
+    }
+
+    /** A1 "İndir": seçenek ekranını açmadan, varsayılanlarla (tercih edilen dilde altyazı dahil) hemen indirir. */
+    fun quickDownload(candidateId: String) {
+        val c = _ui.value.all.firstOrNull { it.id == candidateId } ?: return
+        c.unsupportedReason?.let { showMessage(it); return }
+        val pref = settings.value.preferredSubtitleLanguage
+        val sub = if (settings.value.saveSubtitles) c.subtitles.firstOrNull { it.language.startsWith(pref, true) } else null
+        when (graph.coordinator.enqueue(c, DownloadOptions(subtitle = sub), toFront = true)) {
+            is EnqueueResult.Added -> showMessage("İndirme başladı · İndirmeler'den takip edebilirsiniz")
             EnqueueResult.Duplicate -> showMessage("Bu video zaten sırada ya da iniyor")
         }
     }

@@ -36,7 +36,7 @@ class DownloadIntegrationTests {
     private lateinit var server: TestServer
     private lateinit var work: File
     private val http = UrlConnectionFetcher(readTimeoutMs = 5_000)
-    private val progress = Collections.synchronizedList(mutableListOf<DownloadProgress>())
+    private val progress = java.util.concurrent.CopyOnWriteArrayList<DownloadProgress>()
 
     @Before fun setUp() {
         server = TestServer(Fixtures.root)

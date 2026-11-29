@@ -70,7 +70,7 @@ class RangeDownloader(
         headers: Map<String, String>,
         destination: File,
         listener: ProgressListener?,
-        initialChannels: Int = 4,
+        initialChannels: Int = 16,
         resume: Boolean = false,
     ): File = withContext(Dispatchers.IO) {
         val probe = probe(url, headers)

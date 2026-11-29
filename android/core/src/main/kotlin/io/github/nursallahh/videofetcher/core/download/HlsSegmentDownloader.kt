@@ -37,7 +37,7 @@ class HlsSegmentDownloader(
         headers: Map<String, String>,
         workDir: File,
         listener: ProgressListener?,
-        initialChannels: Int = 4,
+        initialChannels: Int = 16,
     ): List<File> = withContext(Dispatchers.IO) {
         if (segments.isEmpty()) throw DownloadException(ErrorKind.Unsupported, "HLS segment listesi boş.")
         workDir.mkdirs()

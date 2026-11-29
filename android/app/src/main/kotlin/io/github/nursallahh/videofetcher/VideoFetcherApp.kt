@@ -34,6 +34,9 @@ class VideoFetcherApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // HttpURLConnection'ın bağlantı havuzu varsayılan 5 boşta bağlantı tutar; paralel indirmede (16–32 bağlantı)
+        // her parça için yeni TLS el sıkışması yapılmasın diye havuz büyütülür.
+        System.setProperty("http.maxConnections", "32")
         graph = AppGraph(this)
     }
 }

@@ -1,5 +1,7 @@
 package io.github.nursallahh.videofetcher.core.store
 
+import io.github.nursallahh.videofetcher.core.util.Labels
+
 import io.github.nursallahh.videofetcher.core.model.DownloadOptions
 import io.github.nursallahh.videofetcher.core.model.ErrorKind
 import io.github.nursallahh.videofetcher.core.model.JobState
@@ -65,7 +67,7 @@ class DownloadQueue(initial: List<JobRecord> = emptyList()) {
             return EnqueueResult.Duplicate
         }
         val id = Ids.short()
-        val label = if (c.audioOnly) "Yalnızca ses" else Relevance.qualityLabel(c.resolution, c.url, c.protocol.name)
+        val label = Labels.quality(c) + " · " + Labels.format(c)
         jobs += JobRecord(id, c, options, c.title, label, JobState.Queued, message = "Sırada")
         EnqueueResult.Added(id)
     }

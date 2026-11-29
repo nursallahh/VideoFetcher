@@ -8,44 +8,62 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Done
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.nursallahh.videofetcher.core.model.JobState
+import io.github.nursallahh.videofetcher.ui.BrowserScreen
+import io.github.nursallahh.videofetcher.ui.DownloadOptionsScreen
+import io.github.nursallahh.videofetcher.ui.DownloadsScreen
+import io.github.nursallahh.videofetcher.ui.DrawerContent
 import io.github.nursallahh.videofetcher.ui.FilesScreen
-import io.github.nursallahh.videofetcher.ui.FindScreen
 import io.github.nursallahh.videofetcher.ui.MainViewModel
-import io.github.nursallahh.videofetcher.ui.OptionsScreen
 import io.github.nursallahh.videofetcher.ui.Overlay
-import io.github.nursallahh.videofetcher.ui.QueueScreen
+import io.github.nursallahh.videofetcher.ui.PagesScreen
 import io.github.nursallahh.videofetcher.ui.SettingsScreen
 import io.github.nursallahh.videofetcher.ui.Tab
+import io.github.nursallahh.videofetcher.ui.Vf
+import io.github.nursallahh.videofetcher.ui.VfEase
 import io.github.nursallahh.videofetcher.ui.VideoFetcherTheme
+import kotlinx.coroutines.launch
 
-/** UI B "Kontrol": alt gezinme (Bul / Sıra / Dosyalar) + Seçenekler ve Ayarlar katmanları. */
+/** UI A "Kızıl Sahne": sol menü (A2), tam ekran tarayıcı (A1), indirme seçimi (A3), yönetim paneli (A4). */
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
 
@@ -65,7 +83,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        // Uygulama her zaman koyu: sistem açık temadayken de durum çubuğu ikonları açık renk olsun.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
@@ -74,37 +96,87 @@ class MainActivity : ComponentActivity() {
                 val jobs by vm.jobs.collectAsStateWithLifecycle()
                 val settings by vm.settings.collectAsStateWithLifecycle()
                 val browserVersion by vm.browserVersion.collectAsStateWithLifecycle()
+                val speeds by vm.speeds.collectAsStateWithLifecycle()
+                val history by vm.speedHistory.collectAsStateWithLifecycle()
                 val snackbar = remember { SnackbarHostState() }
+                val drawer = rememberDrawerState(DrawerValue.Closed)
+                val scope = rememberCoroutineScope()
+                val openDrawer: () -> Unit = { scope.launch { drawer.open() } }
                 LaunchedEffect(ui.message) { ui.message?.let { snackbar.showSnackbar(it); vm.consumeMessage() } }
-                BackHandler(enabled = ui.overlay != Overlay.None || ui.tab != Tab.Find) {
-                    if (ui.overlay != Overlay.None) vm.closeOverlay() else vm.selectTab(Tab.Find)
+                BackHandler(enabled = drawer.isOpen || ui.overlay != Overlay.None || ui.tab != Tab.Find) {
+                    when {
+                        drawer.isOpen -> scope.launch { drawer.close() }
+                        ui.overlay != Overlay.None -> vm.closeOverlay()
+                        else -> vm.selectTab(Tab.Find)
+                    }
                 }
-                val activeCount = jobs.count { it.isActive || it.state == io.github.nursallahh.videofetcher.core.model.JobState.Paused }
-                Scaffold(
-                    snackbarHost = { SnackbarHost(snackbar) },
-                    bottomBar = {
-                        if (ui.overlay == Overlay.None) NavigationBar {
-                            NavigationBarItem(selected = ui.tab == Tab.Find, onClick = { vm.selectTab(Tab.Find) }, icon = { Icon(Icons.Filled.Search, null) }, label = { Text("Bul") })
-                            NavigationBarItem(
-                                selected = ui.tab == Tab.Queue, onClick = { vm.selectTab(Tab.Queue) },
-                                icon = { BadgedBox(badge = { if (activeCount > 0) Badge { Text("$activeCount") } }) { Icon(Icons.AutoMirrored.Filled.List, null) } },
-                                label = { Text(if (activeCount > 0) "Sıra ($activeCount)" else "Sıra") },
-                            )
-                            NavigationBarItem(selected = ui.tab == Tab.Files, onClick = { vm.selectTab(Tab.Files) }, icon = { Icon(Icons.Filled.Done, null) }, label = { Text("Dosyalar") })
-                        }
+                val activeCount = jobs.count { it.isActive || it.state == JobState.Paused }
+                val tabs = remember(browserVersion) { vm.browserStore.tabs() }
+                val activeTabId = remember(browserVersion) { vm.browserStore.active()?.id }
+                val storage = remember(ui.tab, jobs.count { it.state == JobState.Done }) { storageInfo() }
+                // Kapanış animasyonu sürerken son gösterilen bölüm/katman çizilmeye devam etsin (yanlış ekran yanıp sönmesin).
+                val lastSection = remember { mutableStateOf(Tab.Queue) }
+                if (ui.tab != Tab.Find) lastSection.value = ui.tab
+                val lastOverlay = remember { mutableStateOf(Overlay.Options) }
+                if (ui.overlay != Overlay.None) lastOverlay.value = ui.overlay
+
+                ModalNavigationDrawer(
+                    drawerState = drawer,
+                    gesturesEnabled = ui.overlay == Overlay.None,
+                    scrimColor = Color.Black.copy(alpha = 0.62f),
+                    drawerContent = {
+                        DrawerContent(
+                            current = ui.tab, activeDownloads = activeCount, tabs = tabs, activeTabId = activeTabId,
+                            freeBytes = storage?.first, totalBytes = storage?.second,
+                            onSelect = { t -> vm.selectTab(t); scope.launch { drawer.close() } },
+                            onSwitchTab = { id -> vm.switchTab(id); vm.selectTab(Tab.Find); scope.launch { drawer.close() } },
+                            onCloseTab = vm::closeTab,
+                            onNewTab = { vm.newTab(); vm.selectTab(Tab.Find); scope.launch { drawer.close() } },
+                            onSettings = { vm.openSettings(); scope.launch { drawer.close() } },
+                            onClose = { scope.launch { drawer.close() } },
+                        )
                     },
-                ) { pad ->
-                    Box(Modifier.fillMaxSize().padding(pad)) {
-                        when (ui.overlay) {
-                            Overlay.Options -> OptionsScreen(ui, settings, vm, onPickTree = { pickTree.launch(null) })
-                            Overlay.Settings -> SettingsScreen(settings, vm, vm.externalExtractorName, onPickTree = { pickTree.launch(null) }, onClearTree = ::clearTree)
-                            Overlay.None -> when (ui.tab) {
-                                // Bul sekmesi hep bileşimde kalmaz; WebView durumu BrowserRepository + MediaSniffer üzerinden korunur.
-                                Tab.Find -> FindScreen(ui, settings, vm, browserVersion)
-                                Tab.Queue -> QueueScreen(jobs, settings, vm,
-                                    onOpen = { u, m -> openFile(Uri.parse(u), m) }, onShare = { u, m -> shareFile(Uri.parse(u), m) })
-                                Tab.Files -> FilesScreen(ui, vm, onOpen = ::openFile, onShare = ::shareFile)
+                ) {
+                    Box(Modifier.fillMaxSize().background(Vf.Bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
+                        // Tarayıcı hep bileşimde kalır: menüden başka bölüme geçip dönünce sayfa yeniden yüklenmez.
+                        BrowserScreen(
+                            ui, settings, vm, isTop = ui.tab == Tab.Find && ui.overlay == Overlay.None,
+                            tabCount = tabs.size.coerceAtLeast(1), activeDownloads = activeCount, totalSpeed = speeds.values.sum(),
+                            onOpenDrawer = openDrawer, onOpenDownloads = { vm.selectTab(Tab.Queue) },
+                        )
+                        AnimatedVisibility(
+                            visible = ui.tab != Tab.Find,
+                            enter = fadeIn(tween(240, easing = VfEase)) + slideInHorizontally(tween(320, easing = VfEase)) { it / 6 },
+                            exit = fadeOut(tween(180)) + slideOutHorizontally(tween(240, easing = VfEase)) { it / 6 },
+                        ) {
+                            AnimatedContent(
+                                targetState = lastSection.value,
+                                transitionSpec = { fadeIn(tween(240, easing = VfEase)) togetherWith fadeOut(tween(160)) },
+                                label = "section",
+                            ) { t ->
+                                when (t) {
+                                    Tab.Queue, Tab.Find -> DownloadsScreen(
+                                        jobs, speeds, history, settings, vm, onOpenDrawer = openDrawer,
+                                        onOpen = { u, m -> openFile(Uri.parse(u), m) }, onShare = { u, m -> shareFile(Uri.parse(u), m) },
+                                    )
+                                    Tab.Files -> FilesScreen(ui, vm, onOpenDrawer = openDrawer, onOpen = ::openFile, onShare = ::shareFile)
+                                    Tab.Bookmarks -> PagesScreen(history = false, vm = vm, version = browserVersion, onOpenDrawer = openDrawer)
+                                    Tab.History -> PagesScreen(history = true, vm = vm, version = browserVersion, onOpenDrawer = openDrawer)
+                                }
                             }
+                        }
+                        AnimatedVisibility(
+                            visible = ui.overlay != Overlay.None,
+                            enter = fadeIn(tween(220)) + slideInHorizontally(tween(340, easing = VfEase)) { it / 3 },
+                            exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260, easing = VfEase)) { it / 3 },
+                        ) {
+                            when (lastOverlay.value) {
+                                Overlay.Settings -> SettingsScreen(settings, vm, vm.externalExtractorName, onPickTree = { pickTree.launch(null) }, onClearTree = ::clearTree)
+                                else -> DownloadOptionsScreen(ui, settings, vm, onPickTree = { pickTree.launch(null) })
+                            }
+                        }
+                        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(12.dp)) { data ->
+                            Snackbar(containerColor = Vf.Surface2, contentColor = Vf.Text) { Text(data.visuals.message) }
                         }
                     }
                 }
@@ -147,6 +219,12 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
+
+    /** (boş, toplam) bayt: menüdeki depolama çubuğu için paylaşılan depolama alanı. */
+    private fun storageInfo(): Pair<Long, Long>? = runCatching {
+        val st = android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path)
+        st.availableBytes to st.totalBytes
+    }.getOrNull()
 
     private fun openFile(uri: Uri, mime: String?) {
         val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime ?: "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

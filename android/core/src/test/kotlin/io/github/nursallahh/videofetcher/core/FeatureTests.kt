@@ -77,7 +77,7 @@ class FeatureTests {
         server.mode = TestServer.Mode.Slow; server.slowDelayMs = 4
         val src = File(Fixtures.root, "media/big.mp4")
         val dest = File(work, "o.mp4")
-        val prog = Collections.synchronizedList(mutableListOf<DownloadProgress>())
+        val prog = java.util.concurrent.CopyOnWriteArrayList<DownloadProgress>()
         val d = async(Dispatchers.IO) { RangeDownloader(http).download(server.url("media/big.mp4"), emptyMap(), dest, { prog += it }, resume = true) }
         // Parça (2 MB) düzeyinde devam: en az iki parça tamamlanınca iptal et.
         val stateFile = File(dest.path + ".part.state")
@@ -97,7 +97,7 @@ class FeatureTests {
         val dir = File(Fixtures.root, "media").also { File(it, "changing.bin").writeBytes(File(it, "big.mp4").readBytes()) }
         server.mode = TestServer.Mode.Slow; server.slowDelayMs = 4
         val dest = File(work, "c.bin")
-        val prog = Collections.synchronizedList(mutableListOf<DownloadProgress>())
+        val prog = java.util.concurrent.CopyOnWriteArrayList<DownloadProgress>()
         val d = async(Dispatchers.IO) { RangeDownloader(http).download(server.url("media/changing.bin"), emptyMap(), dest, { prog += it }, resume = true) }
         withTimeout(20_000) { while (prog.none { (it.fraction ?: 0.0) > 0.3 }) delay(10) }
         d.cancel(); runCatching { d.await() }
@@ -117,7 +117,7 @@ class FeatureTests {
         val src = File(Fixtures.root, "media/sample.mp4") // < 2 MB: tek akış yolu
         assertTrue(src.length() < RangeDownloader.chunkSizeFor(0))
         val dest = File(work, "s.mp4")
-        val prog = Collections.synchronizedList(mutableListOf<DownloadProgress>())
+        val prog = java.util.concurrent.CopyOnWriteArrayList<DownloadProgress>()
         val d = async(Dispatchers.IO) { RangeDownloader(http).download(server.url("media/sample.mp4"), emptyMap(), dest, { prog += it }, resume = true) }
         withTimeout(20_000) { while (prog.none { (it.fraction ?: 0.0) > 0.4 }) delay(10) }
         d.cancel(); runCatching { d.await() }
@@ -133,7 +133,7 @@ class FeatureTests {
         server.mode = TestServer.Mode.Slow; server.slowDelayMs = 30
         val job = File(work, "job")
         val opts = DownloadOptions(resumable = true)
-        val prog = Collections.synchronizedList(mutableListOf<DownloadProgress>())
+        val prog = java.util.concurrent.CopyOnWriteArrayList<DownloadProgress>()
         val d = async(Dispatchers.IO) { DownloadPipeline(http, FfmpegRemuxer()).run(cand(server.url("hlsmuxed/index.m3u8"), StreamProtocol.Hls), job, { prog += it }, opts) }
         withTimeout(30_000) { while (prog.none { (it.fraction ?: 0.0) > 0.3 }) delay(10) }
         d.cancel(); runCatching { d.await() }
