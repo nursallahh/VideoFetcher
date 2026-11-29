@@ -139,11 +139,13 @@ fun FindScreen(ui: UiState, settings: AppSettings, vm: MainViewModel, @Suppress(
                     factory = { ctx ->
                         WebView(ctx).apply {
                             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.mediaPlaybackRequiresUserGesture = true
-                            settings.setSupportMultipleWindows(true)
-                            settings.javaScriptCanOpenWindowsAutomatically = false
+                            // `settings` burada ekranın AppSettings parametresini gösterir; WebView ayarları açıkça this üzerinden.
+                            val web = this.settings
+                            web.javaScriptEnabled = true
+                            web.domStorageEnabled = true
+                            web.mediaPlaybackRequiresUserGesture = true
+                            web.setSupportMultipleWindows(true)
+                            web.javaScriptCanOpenWindowsAutomatically = false
                             webChromeClient = object : android.webkit.WebChromeClient() {
                                 override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?) = false
                             }

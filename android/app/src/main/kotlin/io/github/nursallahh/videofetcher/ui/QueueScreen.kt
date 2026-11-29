@@ -100,6 +100,7 @@ private fun JobRow(j: JobRecord, index: Int, count: Int, vm: MainViewModel, onOp
             j.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             j.savedLocation?.let { Text("Kaydedildi: $it", style = MaterialTheme.typography.bodySmall) }
             j.warnings.forEach { Text("ⓘ $it", style = MaterialTheme.typography.bodySmall) }
+            val saved = j.savedUri
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
                     j.state in JobRecord.RUNNING || j.state == JobState.Queued -> {
@@ -114,9 +115,9 @@ private fun JobRow(j: JobRecord, index: Int, count: Int, vm: MainViewModel, onOp
                         Button(onClick = { vm.resume(j.id) }) { Text("Yeniden dene") }
                         TextButton(onClick = { vm.remove(j.id) }) { Text("Kaldır") }
                     }
-                    j.state == JobState.Done && j.savedUri != null -> {
-                        Button(onClick = { onOpen(j.savedUri, j.mimeType) }) { Text("Oynat") }
-                        OutlinedButton(onClick = { onShare(j.savedUri, j.mimeType) }) { Text("Paylaş") }
+                    j.state == JobState.Done && saved != null -> {
+                        Button(onClick = { onOpen(saved, j.mimeType) }) { Text("Oynat") }
+                        OutlinedButton(onClick = { onShare(saved, j.mimeType) }) { Text("Paylaş") }
                         TextButton(onClick = { vm.remove(j.id) }) { Text("Kaldır") }
                     }
                     else -> TextButton(onClick = { vm.remove(j.id) }) { Text("Kaldır") }
