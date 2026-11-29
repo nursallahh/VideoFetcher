@@ -54,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.onFocusChanged
@@ -106,17 +107,17 @@ fun BrowserScreen(
 
     Column(Modifier.fillMaxSize().background(Vf.Bg)) {
         // Tek satır: menü · adres · sekmeler
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!LocalWideLayout.current) VfIconButton(VfIcons.Menu, "Menüyü aç", onOpenDrawer)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!LocalWideLayout.current) VfIconButton(VfIcons.Menu, "Menüyü aç", onOpenDrawer, size = 38.dp, iconSize = 18.dp)
             AddressField(ui, settings, vm, webView, Modifier.weight(1f)) { focus.clearFocus(); vm.scan() }
             Box(
-                Modifier.size(44.dp).shadow(4.dp, RoundedCornerShape(12.dp), ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.45f))
+                Modifier.size(38.dp).shadow(4.dp, RoundedCornerShape(12.dp), ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.45f))
                     .clip(RoundedCornerShape(12.dp)).background(Vf.Surface).clickable(role = Role.Button, onClickLabel = "Sekmeler", onClick = onOpenDrawer)
                     .semantics { contentDescription = "$tabCount sekme" },
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.size(22.dp).border(2.dp, Vf.Text, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-                    Text("$tabCount", color = Vf.Text, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Box(Modifier.size(20.dp).border(2.dp, Vf.Sky, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+                    Text("$tabCount", color = Vf.Sky, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -212,29 +213,36 @@ private fun BatchWebView(vm: MainViewModel) {
 private fun AddressField(ui: UiState, settings: AppSettings, vm: MainViewModel, webView: WebView?, modifier: Modifier, onGo: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
+    // Kapalıyken yalnızca alan adı (ör. animecix.tv) görünür; dokununca tam adres düzenlenir.
+    val host = remember(ui.address) { runCatching { java.net.URI(ui.address).host?.removePrefix("www.") }.getOrNull() }
+    val secure = ui.address.startsWith("https://")
+    val shape = RoundedCornerShape(19.dp)
     Row(
-        modifier.height(44.dp).clip(RoundedCornerShape(12.dp)).background(Vf.Surface).padding(start = 12.dp),
+        modifier.height(38.dp).clip(shape).background(Vf.Surface)
+            .border(1.dp, if (focused) Vf.Accent else Vf.Line, shape).padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(VfIcons.Lock, null, tint = Vf.Muted, modifier = Modifier.size(16.dp))
+        Icon(VfIcons.Lock, if (secure) "Güvenli bağlantı" else null, tint = if (secure) Vf.Teal else Vf.Muted, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(8.dp))
         Box(Modifier.weight(1f)) {
-            if (ui.address.isEmpty()) Text("Adres, video bağlantısı ya da arama", color = Vf.Muted, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (ui.address.isEmpty()) Text("Ara ya da adres yaz", color = Vf.Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             BasicTextField(
-                value = ui.address, onValueChange = vm::onAddressChange, singleLine = true,
-                textStyle = TextStyle(color = Vf.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                value = if (focused || host == null) ui.address else host, onValueChange = { if (focused) vm.onAddressChange(it) }, singleLine = true,
+                textStyle = TextStyle(color = Vf.Text, fontSize = 14.sp, fontWeight = if (focused) FontWeight.Normal else FontWeight.Medium),
                 cursorBrush = SolidColor(Vf.AccentText),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { onGo() }),
                 modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.semantics { contentDescription = "Adres" },
             )
         }
-        // Adres çubuğuna dokununca: yazılanı tek dokunuşla silen ✕
+        // Adres çubuğuna dokununca: yazılanı tek dokunuşla silen ✕; değilken sayfayı yenile
         if (focused && ui.address.isNotEmpty()) {
-            VfIconButton(VfIcons.Close, "Adresi temizle", { vm.onAddressChange("") }, bg = Color.Transparent, tint = Vf.Muted, size = 40.dp, iconSize = 16.dp)
+            VfIconButton(VfIcons.Close, "Adresi temizle", { vm.onAddressChange("") }, bg = Color.Transparent, tint = Vf.Muted, size = 34.dp, iconSize = 14.dp)
+        } else if (webView != null) {
+            VfIconButton(VfIcons.Reload, "Sayfayı yenile", { webView.reload() }, bg = Color.Transparent, tint = Vf.Muted, size = 34.dp, iconSize = 15.dp)
         }
         Box {
-            VfIconButton(Icons.Filled.MoreVert, "Sayfa seçenekleri", { menu = true }, bg = Color.Transparent, tint = Vf.Muted, size = 40.dp)
+            VfIconButton(Icons.Filled.MoreVert, "Sayfa seçenekleri", { menu = true }, bg = Color.Transparent, tint = Vf.Muted, size = 34.dp, iconSize = 18.dp)
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 val url = ui.browserUrl
                 DropdownMenuItem(text = { Text("Tara / git") }, onClick = { menu = false; onGo() })
@@ -275,7 +283,7 @@ private fun FoundSheet(ui: UiState, vm: MainViewModel, activeDownloads: Int, tot
         Box(
             Modifier.fillMaxWidth().height(22.dp).clickable(role = Role.Button, onClickLabel = if (expanded) "Paneli daralt" else "Paneli genişlet") { expanded = !expanded },
             contentAlignment = Alignment.Center,
-        ) { Box(Modifier.width(40.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Vf.LineStrong)) }
+        ) { Box(Modifier.width(40.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Brush.horizontalGradient(listOf(Vf.Accent, Vf.Orange)))) }
 
         if (activeDownloads > 0) {
             Row(
@@ -319,7 +327,8 @@ private fun FoundSheet(ui: UiState, vm: MainViewModel, activeDownloads: Int, tot
             best?.let { BestRow(it, labels[it.id] ?: Labels.quality(it), onOpen = { vm.openOptions(it.id) }, onDownload = { vm.quickDownload(it.id) }) }
             if (rest.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    rest.take(3).forEach { c -> QualityTile(c, labels[c.id] ?: Labels.quality(c), Modifier.weight(1f)) { vm.openOptions(c.id) } }
+                    val tones = listOf(Vf.Sky, Vf.Amber, Vf.Violet)
+                    rest.take(3).forEachIndexed { i, c -> QualityTile(c, labels[c.id] ?: Labels.quality(c), Modifier.weight(1f), if (c.audioOnly) Vf.Teal else tones[i]) { vm.openOptions(c.id) } }
                     repeat(3 - rest.take(3).size) { Spacer(Modifier.weight(1f)) }
                 }
             }
@@ -349,7 +358,7 @@ private fun BestRow(c: MediaCandidate, label: String, onOpen: () -> Unit, onDown
             .clickable(role = Role.Button, onClickLabel = "Seçenekler", onClick = onOpen).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Vf.Text, modifier = Modifier.width(68.dp), maxLines = 1)
+        Text(label, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Vf.AccentText, modifier = Modifier.width(68.dp), maxLines = 1)
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             Text("En iyi kalite · ${Labels.format(c)}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(sizeAndExtras(c), fontSize = 12.sp, color = Vf.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -359,13 +368,13 @@ private fun BestRow(c: MediaCandidate, label: String, onOpen: () -> Unit, onDown
 }
 
 @Composable
-private fun QualityTile(c: MediaCandidate, label: String, modifier: Modifier, onClick: () -> Unit) {
+private fun QualityTile(c: MediaCandidate, label: String, modifier: Modifier, tone: Color, onClick: () -> Unit) {
     Column(
-        modifier.clip(RoundedCornerShape(12.dp)).border(1.dp, Vf.Line, RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick)
+        modifier.clip(RoundedCornerShape(12.dp)).background(tone.copy(alpha = 0.10f)).border(1.dp, tone.copy(alpha = 0.45f), RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 54.dp).padding(vertical = 8.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Vf.Text, maxLines = 1)
+        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = tone, maxLines = 1)
         Text(c.sizeBytes?.let { Format.bytes(it) } ?: Labels.format(c), fontSize = 11.sp, color = Vf.Muted, maxLines = 1)
     }
 }

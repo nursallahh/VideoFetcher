@@ -27,6 +27,12 @@ object Vf {
     val AccentText = Color(0xFFFB7185)  // koyu zemin üzerinde yazı/ikon
     val AccentSoft = Color(0xFF2A1219)  // seçili satır zemini
     val AccentSoftText = Color(0xFFFDA4AF)
+    // İkincil renkler: bölümleri ve sayıları ayırt etmek için (koyu zeminde 4,5:1 üstü)
+    val Sky = Color(0xFF38BDF8)
+    val Teal = Color(0xFF2DD4BF)
+    val Amber = Color(0xFFFBBF24)
+    val Violet = Color(0xFFA78BFA)
+    val Orange = Color(0xFFFB923C)
     val Ok = Color(0xFF86EFAC)
     val Warn = Color(0xFFFDBA74)
     val Error = Color(0xFFFCA5A5)

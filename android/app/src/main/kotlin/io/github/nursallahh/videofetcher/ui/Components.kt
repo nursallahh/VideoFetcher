@@ -37,7 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -76,7 +78,11 @@ fun VfButton(
     val pressed by src.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(160, easing = VfEase), label = "press")
     val elev by animateDpAsState(if (pressed || kind == BtnKind.Ghost || kind == BtnKind.Outline) 1.dp else 6.dp, tween(VfMotionMs, easing = VfEase), label = "elev")
-    val bg = when (kind) { BtnKind.Primary -> Vf.Accent; BtnKind.Secondary -> Vf.Surface2; else -> Color.Transparent }
+    val bg: Brush = when (kind) {
+        BtnKind.Primary -> Brush.horizontalGradient(listOf(Color(0xFFF0284F), Color(0xFFC8103E)))
+        BtnKind.Secondary -> SolidColor(Vf.Surface2)
+        else -> SolidColor(Color.Transparent)
+    }
     val fg = when (kind) { BtnKind.Primary -> Color.White; BtnKind.Ghost -> Vf.AccentText; else -> Vf.Text }
     Box(
         modifier

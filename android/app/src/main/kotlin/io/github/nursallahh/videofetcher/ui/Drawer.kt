@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -63,7 +64,7 @@ fun DrawerContent(
             .statusBarsPadding().navigationBarsPadding(),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Vf.Accent), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(Vf.Accent, Vf.Orange))), contentAlignment = Alignment.Center) {
                 Icon(VfIcons.Download, null, tint = Color.White, modifier = Modifier.size(20.dp))
             }
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
@@ -75,12 +76,12 @@ fun DrawerContent(
 
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                DrawerItem(VfIcons.Globe, "Tarayıcı", current == Tab.Find) { onSelect(Tab.Find) }
-                DrawerItem(VfIcons.Download, "İndirmeler", current == Tab.Queue, badge = activeDownloads.takeIf { it > 0 }) { onSelect(Tab.Queue) }
-                DrawerItem(VfIcons.Folder, "Dosyalarım", current == Tab.Files) { onSelect(Tab.Files) }
-                DrawerItem(VfIcons.Lock, "Kasa", current == Tab.Vault) { onSelect(Tab.Vault) }
-                DrawerItem(VfIcons.Bookmark, "Yer imleri", current == Tab.Bookmarks) { onSelect(Tab.Bookmarks) }
-                DrawerItem(VfIcons.History, "Geçmiş", current == Tab.History) { onSelect(Tab.History) }
+                DrawerItem(VfIcons.Globe, "Tarayıcı", current == Tab.Find, tint = Vf.Sky) { onSelect(Tab.Find) }
+                DrawerItem(VfIcons.Download, "İndirmeler", current == Tab.Queue, tint = Vf.AccentText, badge = activeDownloads.takeIf { it > 0 }) { onSelect(Tab.Queue) }
+                DrawerItem(VfIcons.Folder, "Dosyalarım", current == Tab.Files, tint = Vf.Amber) { onSelect(Tab.Files) }
+                DrawerItem(VfIcons.Lock, "Kasa", current == Tab.Vault, tint = Vf.Violet) { onSelect(Tab.Vault) }
+                DrawerItem(VfIcons.Bookmark, "Yer imleri", current == Tab.Bookmarks, tint = Vf.Teal) { onSelect(Tab.Bookmarks) }
+                DrawerItem(VfIcons.History, "Geçmiş", current == Tab.History, tint = Vf.Orange) { onSelect(Tab.History) }
             }
 
             Text("AÇIK SEKMELER", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = Vf.Muted,
@@ -116,13 +117,13 @@ fun DrawerContent(
 
         Box(Modifier.fillMaxWidth().height(1.dp).background(Vf.Line))
         Column(Modifier.padding(10.dp)) {
-            DrawerItem(VfIcons.Settings, "Ayarlar", false, onClick = onSettings)
+            DrawerItem(VfIcons.Settings, "Ayarlar", false, tint = Vf.TextSoft, onClick = onSettings)
             if (freeBytes != null && totalBytes != null && totalBytes > 0) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     Row { Text("Depolama", fontSize = 12.sp, color = Vf.Muted, modifier = Modifier.weight(1f)); Text("${Format.bytes(freeBytes)} boş", fontSize = 12.sp, color = Vf.Muted) }
                     Spacer(Modifier.height(6.dp))
                     Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Vf.Line)) {
-                        Box(Modifier.fillMaxWidth(((totalBytes - freeBytes).toFloat() / totalBytes).coerceIn(0f, 1f)).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Vf.AccentText))
+                        Box(Modifier.fillMaxWidth(((totalBytes - freeBytes).toFloat() / totalBytes).coerceIn(0f, 1f)).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Brush.horizontalGradient(listOf(Vf.Teal, Vf.Sky))))
                     }
                 }
             }
@@ -131,16 +132,19 @@ fun DrawerContent(
 }
 
 @Composable
-private fun DrawerItem(icon: ImageVector, label: String, selected: Boolean, badge: Int? = null, onClick: () -> Unit) {
+private fun DrawerItem(icon: ImageVector, label: String, selected: Boolean, tint: Color = Vf.Text, badge: Int? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (selected) Vf.AccentSoft else Color.Transparent)
             .semantics { this.selected = selected }
             .clickable(role = Role.Tab, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = if (selected) Vf.AccentSoftText else Vf.Text, modifier = Modifier.size(20.dp))
+        // Her bölümün kendi rengi: ikon renkli bir kutucuk içinde
+        Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = if (selected) 0.28f else 0.14f)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
+        }
         Text(label, color = if (selected) Vf.AccentSoftText else Vf.Text, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            modifier = Modifier.weight(1f).padding(start = 14.dp))
+            modifier = Modifier.weight(1f).padding(start = 12.dp))
         badge?.let { CountBadge(it) }
     }
 }

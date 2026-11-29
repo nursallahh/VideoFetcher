@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -109,10 +110,10 @@ fun DownloadsScreen(
                 Sparkline(history, Modifier.width(76.dp).height(40.dp))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatTile("${active.size}", "Aktif", Modifier.weight(1f))
-                StatTile("${waiting.size}", "Sırada", Modifier.weight(1f))
-                StatTile(if (active.isEmpty()) "0" else "$connections", "Bağlantı", Modifier.weight(1f))
-                StatTile(eta, "Kalan", Modifier.weight(1f))
+                StatTile("${active.size}", "Aktif", Modifier.weight(1f), Vf.AccentText)
+                StatTile("${waiting.size}", "Sırada", Modifier.weight(1f), Vf.Amber)
+                StatTile(if (active.isEmpty()) "0" else "$connections", "Bağlantı", Modifier.weight(1f), Vf.Sky)
+                StatTile(eta, "Kalan", Modifier.weight(1f), Vf.Violet)
             }
         }
 
@@ -169,9 +170,9 @@ fun DownloadsScreen(
 }
 
 @Composable
-private fun StatTile(value: String, label: String, modifier: Modifier) {
-    Column(modifier.clip(RoundedCornerShape(10.dp)).background(Vf.Surface2).padding(horizontal = 8.dp, vertical = 8.dp)) {
-        Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun StatTile(value: String, label: String, modifier: Modifier, color: Color) {
+    Column(modifier.clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 8.dp)) {
+        Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(label, fontSize = 11.sp, color = Vf.Muted)
     }
 }
@@ -184,7 +185,7 @@ private fun Sparkline(values: List<Long>, modifier: Modifier) {
     Row(modifier.semantics { contentDescription = "Son saniyelerin hız grafiği" }, horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
         padded.forEachIndexed { i, v ->
             val h by animateFloatAsState((v.toFloat() / max).coerceIn(0.08f, 1f), tween(VfMotionMs, easing = VfEase), label = "bar")
-            val c = when { i >= 10 -> Vf.AccentText; i >= 7 -> Vf.Accent; i >= 4 -> Color(0xFF9F1239); else -> Vf.LineStrong }
+            val c = when { i >= 10 -> Vf.Orange; i >= 7 -> Vf.AccentText; i >= 4 -> Vf.Accent; else -> Vf.Violet.copy(alpha = 0.5f) }
             Box(Modifier.weight(1f).fillMaxHeight(h).clip(RoundedCornerShape(2.dp)).background(c))
         }
     }
@@ -228,7 +229,12 @@ private fun JobCard(
             Box(
                 Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Vf.Line)
                     .semantics { contentDescription = "İlerleme " + (j.fraction?.let { "yüzde ${(it * 100).toInt()}" } ?: "belirsiz") },
-            ) { Box(Modifier.fillMaxWidth(f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(if (j.state == JobState.Paused) Vf.LineStrong else Vf.Accent)) }
+            ) {
+                Box(
+                    Modifier.fillMaxWidth(f).fillMaxHeight().clip(RoundedCornerShape(4.dp))
+                        .background(if (j.state == JobState.Paused) Brush.horizontalGradient(listOf(Vf.LineStrong, Vf.LineStrong)) else Brush.horizontalGradient(listOf(Vf.Accent, Vf.Orange))),
+                )
+            }
             Row {
                 Text(
                     Format.bytes(j.downloadedBytes) + (j.totalBytes?.let { " / " + Format.bytes(it) } ?: "") + (j.fraction?.let { " · %${(it * 100).toInt()}" } ?: ""),
