@@ -1,0 +1,123 @@
+package io.github.nursallahh.videofetcher.media
+
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.os.Build
+import io.github.nursallahh.videofetcher.core.model.DownloadException
+import io.github.nursallahh.videofetcher.core.model.ErrorKind
+import io.github.nursallahh.videofetcher.core.pipeline.RemuxReport
+import io.github.nursallahh.videofetcher.core.pipeline.Remuxer
+import java.io.File
+import java.nio.ByteBuffer
+
+/**
+ * Masaüstündeki `FfmpegConversionEngine.RemuxHlsToMp4Async` / `MuxSeparateVideoAndAudioAsync`
+ * karşılığı: platformun MediaExtractor + MediaMuxer sınıflarıyla, yeniden kodlama olmadan.
+ *
+ * Desteklenen girişler: MPEG-TS, fMP4/MP4, ADTS AAC. MP4'e yazılabilen kodekler:
+ * H.264, H.265, (API 34+) AV1, MPEG-4; AAC, AMR. VP9/Opus gibi kodekler açık bir hatayla reddedilir.
+ */
+class MediaMuxerRemuxer : Remuxer {
+
+    private class Track(val extractor: MediaExtractor, val srcIndex: Int, val isVideo: Boolean) {
+        var dstIndex = -1
+        var lastWrittenUs = Long.MIN_VALUE
+    }
+
+    override fun remux(video: File, audio: File?, output: File): RemuxReport {
+        val extractors = mutableListOf<MediaExtractor>()
+        var muxer: MediaMuxer? = null
+        var started = false
+        try {
+            val vEx = MediaExtractor().also { extractors += it; it.setDataSource(video.path) }
+            val aEx = audio?.let { f -> MediaExtractor().also { extractors += it; it.setDataSource(f.path) } }
+            val tracks = mutableListOf<Track>()
+            var videoMime: String? = null
+            var audioMime: String? = null
+            var rotation = 0
+
+            for (i in 0 until vEx.trackCount) {
+                val f = vEx.getTrackFormat(i)
+                val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("video/") && videoMime == null) {
+                    videoMime = mime; tracks += Track(vEx, i, true)
+                    if (f.containsKey(MediaFormat.KEY_ROTATION)) rotation = f.getInteger(MediaFormat.KEY_ROTATION)
+                } else if (mime.startsWith("audio/") && aEx == null && audioMime == null) {
+                    audioMime = mime; tracks += Track(vEx, i, false)
+                }
+            }
+            if (aEx != null) {
+                for (i in 0 until aEx.trackCount) {
+                    val mime = aEx.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
+                    if (mime.startsWith("audio/")) { audioMime = mime; tracks += Track(aEx, i, false); break }
+                }
+            }
+            if (tracks.isEmpty()) throw DownloadException(ErrorKind.Remux, "İndirilen dosyada okunabilir video ya da ses izi bulunamadı.")
+            tracks.forEach { t ->
+                val mime = t.extractor.getTrackFormat(t.srcIndex).getString(MediaFormat.KEY_MIME)!!
+                if (!isMp4Compatible(mime)) throw DownloadException(
+                    ErrorKind.Unsupported,
+                    "Bu akışın kodeği ($mime) MP4 içine kayıpsız aktarılamıyor. Başka bir kalite seçeneği deneyin.",
+                )
+            }
+
+            muxer = MediaMuxer(output.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            if (rotation != 0) muxer.setOrientationHint(rotation)
+            var maxInput = 1 shl 20
+            tracks.forEach { t ->
+                val fmt = t.extractor.getTrackFormat(t.srcIndex)
+                if (fmt.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) maxInput = maxOf(maxInput, fmt.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE))
+                t.extractor.selectTrack(t.srcIndex)
+                t.dstIndex = muxer.addTrack(fmt)
+            }
+            // Aynı extractor'dan iki iz seçildiğinde örnekler zaman sırasıyla gelir; ayrı extractor'lar ayrı okunur.
+            val buffer = ByteBuffer.allocateDirect(maxOf(maxInput, 4 shl 20))
+            val info = MediaCodec.BufferInfo()
+            muxer.start(); started = true
+
+            // Başlangıç zamanı: tüm izlerin ilk örneklerinin en küçüğü (TS akışları 10 sn gibi ofsetlerle başlayabilir).
+            val baseUs = extractors.distinct().mapNotNull { ex -> ex.sampleTime.takeIf { it >= 0 } }.minOrNull() ?: 0L
+
+            val byExtractor = tracks.groupBy { it.extractor }
+            val pending = byExtractor.keys.toMutableList()
+            while (pending.isNotEmpty()) {
+                // Ayrı dosyalardaki video ve sesi zamana göre iç içe yaz (interleave).
+                val ex = pending.minByOrNull { it.sampleTime.takeIf { t -> t >= 0 } ?: Long.MAX_VALUE }!!
+                val idx = ex.sampleTrackIndex
+                if (idx < 0) { pending.remove(ex); continue }
+                val track = byExtractor[ex]!!.firstOrNull { it.srcIndex == idx }
+                if (track == null) { ex.advance(); continue }
+                buffer.clear()
+                val size = ex.readSampleData(buffer, 0)
+                if (size < 0) { pending.remove(ex); continue }
+                var t = ex.sampleTime - baseUs
+                if (t < 0) t = 0
+                if (!track.isVideo && t <= track.lastWrittenUs) t = track.lastWrittenUs + 1 // ses: kesin artan
+                track.lastWrittenUs = maxOf(track.lastWrittenUs, t)
+                info.set(0, size, t, if ((ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                muxer.writeSampleData(track.dstIndex, buffer, info)
+                ex.advance()
+            }
+            muxer.stop(); started = false
+            return RemuxReport(hasVideo = videoMime != null, hasAudio = audioMime != null, videoMime = videoMime, audioMime = audioMime)
+        } catch (e: DownloadException) {
+            output.delete(); throw e
+        } catch (e: Exception) {
+            output.delete()
+            throw DownloadException(ErrorKind.Remux, "Video MP4 olarak birleştirilemedi (${e.javaClass.simpleName}).", e)
+        } finally {
+            runCatching { if (started) muxer?.stop() }
+            runCatching { muxer?.release() }
+            extractors.forEach { runCatching { it.release() } }
+        }
+    }
+
+    private fun isMp4Compatible(mime: String): Boolean = when (mime) {
+        MediaFormat.MIMETYPE_VIDEO_AVC, MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_MPEG4, MediaFormat.MIMETYPE_VIDEO_H263 -> true
+        MediaFormat.MIMETYPE_VIDEO_AV1 -> Build.VERSION.SDK_INT >= 34
+        MediaFormat.MIMETYPE_AUDIO_AAC, MediaFormat.MIMETYPE_AUDIO_AMR_NB, MediaFormat.MIMETYPE_AUDIO_AMR_WB -> true
+        else -> false
+    }
+}

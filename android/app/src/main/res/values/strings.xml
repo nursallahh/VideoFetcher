@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VideoFetcher</string>
+    <string name="channel_downloads">İndirmeler</string>
+    <string name="channel_downloads_desc">Devam eden ve tamamlanan indirmeler</string>
+</resources>
