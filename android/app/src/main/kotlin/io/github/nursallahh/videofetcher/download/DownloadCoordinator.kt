@@ -28,7 +28,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -66,7 +65,7 @@ class DownloadCoordinator(
         publish(persist = true)
         scope.launch { for (k in kicks) schedule() }
         scope.launch {
-            network.state.distinctUntilChanged().collect { st ->
+            network.state.collect { st ->
                 if (st.connected && settings.settings.value.autoRetryOnNetwork && queue.requeueNetworkFailures() > 0) publish(true)
                 if (settings.settings.value.wifiOnly && !st.unmetered) pauseRunningForWifi()
                 kick()
