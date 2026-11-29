@@ -1,6 +1,6 @@
 # VideoFetcher for Android (v0.1.0-android)
 
-Masaüstü VideoFetcher'ın (WinUI 3) mevcut işlevlerinin Android'e taşınmış ilk sürümü. Ayrıntılı inceleme ve plan: [`docs/01-repo-inceleme-ve-plan.md`](docs/01-repo-inceleme-ve-plan.md) · Test sonuçları: [`docs/02-dogrulama.md`](docs/02-dogrulama.md)
+Masaüstü VideoFetcher'ın (WinUI 3) mevcut işlevlerinin Android'e taşınmış ilk sürümü. Ayrıntılı inceleme ve plan: [`docs/01-repo-inceleme-ve-plan.md`](docs/01-repo-inceleme-ve-plan.md) · Test sonuçları: [`docs/02-dogrulama.md`](docs/02-dogrulama.md) · Pazar, UI ve yol haritası: [`docs/03-pazar-ui-yol-haritasi.md`](docs/03-pazar-ui-yol-haritasi.md)
 
 ## Android Studio'da açma
 
