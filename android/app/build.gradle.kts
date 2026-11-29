@@ -12,8 +12,21 @@ android {
         applicationId = "io.github.nursallahh.videofetcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-android"
+        versionCode = 2
+        versionName = "0.2.0-android"
+    }
+
+    // F11: "lite" (varsayılan, MIT, Play uyumlu) yt-dlp içermez. "full" youtubedl-android (GPL-3.0) ekler;
+    // bu flavor'dan dağıtılan APK GPL-3.0 koşullarına tabidir ve Google Play için uygun değildir.
+    flavorDimensions += "extractor"
+    productFlavors {
+        create("lite") { dimension = "extractor"; isDefault = true }
+        create("full") {
+            dimension = "extractor"
+            applicationIdSuffix = ".full"
+            versionNameSuffix = "-full"
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        }
     }
 
     buildTypes {
@@ -32,7 +45,10 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        jniLibs.useLegacyPackaging = true // youtubedl-android (full) yerel ikilileri dosya sistemine açılmalı
+    }
     lint {
         abortOnError = true
         warningsAsErrors = false
@@ -48,6 +64,11 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.service)
     implementation(libs.androidx.webkit)
+    implementation(libs.media3.transformer)
+    implementation(libs.media3.effect)
+    implementation(libs.media3.common)
+    "fullImplementation"(libs.youtubedl.library)
+    "fullImplementation"(libs.youtubedl.ffmpeg)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.tooling.preview)

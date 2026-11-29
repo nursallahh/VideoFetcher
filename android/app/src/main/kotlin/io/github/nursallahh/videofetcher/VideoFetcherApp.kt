@@ -4,19 +4,27 @@ import android.app.Application
 import io.github.nursallahh.videofetcher.core.net.UrlConnectionFetcher
 import io.github.nursallahh.videofetcher.core.pipeline.CandidateResolver
 import io.github.nursallahh.videofetcher.core.pipeline.DownloadPipeline
+import io.github.nursallahh.videofetcher.data.BrowserRepository
+import io.github.nursallahh.videofetcher.data.NetworkMonitor
+import io.github.nursallahh.videofetcher.data.SettingsRepository
 import io.github.nursallahh.videofetcher.download.DownloadCoordinator
 import io.github.nursallahh.videofetcher.download.MediaStoreSaver
+import io.github.nursallahh.videofetcher.extractor.ExtractorFactory
 import io.github.nursallahh.videofetcher.library.LibraryRepository
+import io.github.nursallahh.videofetcher.media.Media3VideoProcessor
 import io.github.nursallahh.videofetcher.media.MediaMuxerRemuxer
-import java.io.File
 
 /** Masaüstündeki `ServiceCollectionExtensions.AddVideoFetcherCore` karşılığı: elle kurulan tekil nesneler. */
 class AppGraph(app: Application) {
     val http = UrlConnectionFetcher()
     val resolver = CandidateResolver(http)
-    val pipeline = DownloadPipeline(http, MediaMuxerRemuxer())
+    val settings = SettingsRepository(app)
+    val browser = BrowserRepository(app)
+    val network = NetworkMonitor(app).also { it.start() }
+    val extractor = ExtractorFactory.create(app)
+    val pipeline = DownloadPipeline(http, MediaMuxerRemuxer(), processor = Media3VideoProcessor(app))
     val saver = MediaStoreSaver(app)
-    val coordinator = DownloadCoordinator(app, pipeline, saver)
+    val coordinator = DownloadCoordinator(app, pipeline, saver, settings, network)
     val library = LibraryRepository(app)
 }
 
@@ -26,8 +34,6 @@ class VideoFetcherApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // Önceki oturumdan (süreç öldürülmüşse) kalan yarım iş klasörlerini temizle.
-        File(cacheDir, "work").deleteRecursively()
         graph = AppGraph(this)
     }
 }

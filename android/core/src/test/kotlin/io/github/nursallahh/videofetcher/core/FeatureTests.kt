@@ -269,6 +269,14 @@ class FeatureTests {
         assertTrue(Ffmpeg.probe(direct.file).duration in 3.5..6.5)
     }
 
+    @Test fun f9_clockParsing() {
+        assertEquals(83.0, io.github.nursallahh.videofetcher.core.util.Clock.parse("1:23")!!, 1e-9)
+        assertEquals(3723.0, io.github.nursallahh.videofetcher.core.util.Clock.parse("01:02:03")!!, 1e-9)
+        assertEquals(83.5, io.github.nursallahh.videofetcher.core.util.Clock.parse("1:23,5")!!, 1e-9)
+        assertEquals(90.0, io.github.nursallahh.videofetcher.core.util.Clock.parse(" 90 ")!!, 1e-9)
+        listOf("", "1:", "1:75", "a:b", "-3", "1:2:3:4", null).forEach { assertNull(it, io.github.nursallahh.videofetcher.core.util.Clock.parse(it)) }
+    }
+
     // ---------- F4: altyazı ----------
     @Test fun f4_vttParsingOffsetsAndSrt() {
         val vtt = "WEBVTT\n\nNOTE yorum\n\n1\n00:01.000 --> 00:02.000 align:start\n<v Ali>Merhaba</v> &amp; hoş geldin\n\n00:00:03.000 --> 00:00:04.500\nİki\nsatır\n"

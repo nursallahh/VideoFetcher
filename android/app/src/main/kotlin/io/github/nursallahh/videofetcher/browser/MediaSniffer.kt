@@ -12,6 +12,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.github.nursallahh.videofetcher.core.model.MediaCandidate
 import io.github.nursallahh.videofetcher.core.model.StreamProtocol
+import io.github.nursallahh.videofetcher.core.model.SubtitleTrack
 import io.github.nursallahh.videofetcher.core.util.Ids
 import io.github.nursallahh.videofetcher.core.util.MediaClassifier
 import io.github.nursallahh.videofetcher.core.util.Urls
@@ -32,6 +33,8 @@ class MediaSniffer(
     private val onPageChanged: (url: String) -> Unit,
     private val onTitle: (String) -> Unit,
     private val adBlockEnabled: () -> Boolean,
+    /** F4: sayfadaki `<track>` ya da ağdan geçen .vtt/.srt altyazıları. */
+    private val onSubtitle: (SubtitleTrack) -> Unit = {},
 ) {
     @Volatile private var pageUrl: String = ""
     @Volatile private var pageTitle: String = ""
@@ -65,6 +68,7 @@ class MediaSniffer(
                 if (adBlockEnabled() && MediaClassifier.isBlockedAdHost(request.url.host)) {
                     return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                 }
+                if (MediaClassifier.isSubtitle(url)) emitSubtitle(url, null, null)
                 val protocol = MediaClassifier.classify(url)
                 if (protocol != null) emit(url, protocol, request.requestHeaders, null)
                 return null
@@ -82,6 +86,13 @@ class MediaSniffer(
                 headers = headers, prefetchedManifest = prefetched,
             ),
         )
+    }
+
+    private fun emitSubtitle(url: String, lang: String?, label: String?) {
+        val path = Urls.pathOnly(url).lowercase()
+        val format = when { path.endsWith(".srt") -> "srt"; path.endsWith(".m3u8") -> "hls"; else -> "vtt" }
+        val guess = lang ?: Regex("""(?:^|[/_.-])(tr|en|de|fr|es|ar|ru)(?:[/_.-]|$)""").find(path)?.groupValues?.get(1) ?: "und"
+        onSubtitle(SubtitleTrack(guess, label ?: "Altyazı ($guess)", url, format))
     }
 
     /** `BuildSafeHeadersAsync` portu: yalnızca izin verilen başlıklar + çerezler + UA + Referer. */
@@ -106,6 +117,10 @@ class MediaSniffer(
                         val url = o.optString("url"); val content = o.optString("content")
                         val proto = if (o.optString("protocol") == "dash") StreamProtocol.Dash else StreamProtocol.Hls
                         if (url.startsWith("http") && content.isNotBlank()) emit(url, proto, null, content)
+                    }
+                    "subtitle_track" -> {
+                        val url = o.optString("url")
+                        if (url.startsWith("http")) emitSubtitle(url, o.optString("lang").take(16).ifBlank { null }, o.optString("label").take(80).ifBlank { null })
                     }
                     "video_element_src" -> {
                         val url = o.optString("url")
@@ -141,6 +156,7 @@ object SnifferScript {
   const inspectText = (url, text) => {
     if (!url || !text || typeof text !== 'string' || text.length > 2097152) return;
     const t = text.trimStart();
+    if (t.startsWith('WEBVTT')) { post({ type: 'subtitle_track', url: String(url) }); return; }
     if (t.startsWith('#EXTM3U')) post({ type: 'media_manifest', protocol: 'hls', url: String(url), content: text });
     else if (t.slice(0, 2048).includes('<MPD')) post({ type: 'media_manifest', protocol: 'dash', url: String(url), content: text });
   };
@@ -170,6 +186,10 @@ object SnifferScript {
   const seen = new Set();
   const scan = () => {
     try {
+      document.querySelectorAll('track[src]').forEach(el => {
+        const s = el.src;
+        if (s && s.startsWith('http') && !seen.has(s)) { seen.add(s); post({ type: 'subtitle_track', url: s, lang: el.srclang || '', label: el.label || '' }); }
+      });
       document.querySelectorAll('video, video source').forEach(el => {
         const s = el.currentSrc || el.src;
         if (s && s.startsWith('http') && !seen.has(s)) { seen.add(s); post({ type: 'video_element_src', url: s }); }

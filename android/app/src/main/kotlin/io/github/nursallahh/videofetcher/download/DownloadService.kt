@@ -20,13 +20,14 @@ import io.github.nursallahh.videofetcher.MainActivity
 import io.github.nursallahh.videofetcher.R
 import io.github.nursallahh.videofetcher.VideoFetcherApp
 import io.github.nursallahh.videofetcher.core.model.JobState
+import io.github.nursallahh.videofetcher.core.store.JobRecord
 import io.github.nursallahh.videofetcher.core.util.Format
 import kotlinx.coroutines.launch
 
 /**
  * İndirme sürerken süreci ayakta tutan ön plan servisi (foregroundServiceType=dataSync).
  * Kuyrukta etkin iş kalmayınca kendini durdurur. Android 15'in dataSync süre sınırına ulaşılırsa
- * [onTimeout] etkin işleri "zaman aşımı" ile iptal eder; başarısız iş asla tamamlandı görünmez.
+ * [onTimeout] çalışan işi parçalarını koruyarak duraklatır (F5); başarısız iş asla tamamlandı görünmez.
  */
 class DownloadService : LifecycleService() {
     private val coordinator get() = (application as VideoFetcherApp).graph.coordinator
@@ -34,7 +35,7 @@ class DownloadService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        if (intent?.action == ACTION_CANCEL_ALL) { coordinator.cancelAll("İptal edildi"); return START_NOT_STICKY }
+        if (intent?.action == ACTION_PAUSE_ALL) { coordinator.pauseAll(); return START_NOT_STICKY }
         ensureChannel(this)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
         ServiceCompat.startForeground(this, NOTIF_ID, buildProgressNotification(null, null, "Hazırlanıyor", 0), type)
@@ -43,9 +44,9 @@ class DownloadService : LifecycleService() {
             lifecycleScope.launch {
                 coordinator.jobs.collect { jobs ->
                     val active = jobs.filter { it.isActive }
-                    val current = active.lastOrNull { it.state != JobState.Queued } ?: active.lastOrNull()
+                    val current = active.firstOrNull { it.state in JobRecord.RUNNING }
                     if (current == null) {
-                        jobs.firstOrNull()?.let { postFinished(it) }
+                        jobs.filter { it.state == JobState.Done || it.state == JobState.Failed }.maxByOrNull { it.createdAtMs }?.let { postFinished(it) }
                         ServiceCompat.stopForeground(this@DownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     } else {
@@ -63,7 +64,7 @@ class DownloadService : LifecycleService() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        coordinator.cancelAll("Android arka plan süre sınırına ulaşıldı. İndirmeyi yeniden başlatın.")
+        coordinator.pauseForSystem("Android arka plan süre sınırı: duraklatıldı, sürdürmek için dokunun")
         stopSelf()
     }
 
@@ -83,7 +84,7 @@ class DownloadService : LifecycleService() {
     )
 
     private fun buildProgressNotification(title: String?, fraction: Double?, text: String, queued: Int): Notification {
-        val cancel = PendingIntent.getService(this, 1, Intent(this, DownloadService::class.java).setAction(ACTION_CANCEL_ALL), PendingIntent.FLAG_IMMUTABLE)
+        val cancel = PendingIntent.getService(this, 1, Intent(this, DownloadService::class.java).setAction(ACTION_PAUSE_ALL), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle(title ?: "VideoFetcher")
@@ -93,12 +94,16 @@ class DownloadService : LifecycleService() {
             .setSilent(true)
             .setContentIntent(contentIntent())
             .setProgress(100, ((fraction ?: 0.0) * 100).toInt(), fraction == null)
-            .addAction(0, "Tümünü iptal et", cancel)
+            .addAction(0, "Tümünü duraklat", cancel)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }
 
-    private fun postFinished(job: DownloadJob) {
+    private var lastFinishedPosted: String? = null
+
+    private fun postFinished(job: JobRecord) {
+        if (lastFinishedPosted == job.id + job.state) return
+        lastFinishedPosted = job.id + job.state
         val (title, text) = when (job.state) {
             JobState.Done -> "İndirildi" to (job.savedLocation ?: job.title)
             JobState.Failed -> "İndirilemedi" to (job.error ?: job.title)
@@ -120,7 +125,7 @@ class DownloadService : LifecycleService() {
         const val CHANNEL_ID = "downloads"
         private const val NOTIF_ID = 1001
         private const val DONE_NOTIF_ID = 1002
-        private const val ACTION_CANCEL_ALL = "io.github.nursallahh.videofetcher.CANCEL_ALL"
+        private const val ACTION_PAUSE_ALL = "io.github.nursallahh.videofetcher.PAUSE_ALL"
 
         fun intent(context: Context) = Intent(context, DownloadService::class.java)
 

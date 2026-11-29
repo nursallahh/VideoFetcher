@@ -18,17 +18,26 @@ data class LibraryItem(val uri: Uri, val name: String, val sizeBytes: Long, val 
  * uygulama yeniden kurulursa eski dosyalar listelenmeyebilir (sahiplik kaybolur).
  */
 class LibraryRepository(private val context: Context) {
-    suspend fun list(limit: Int = 100): List<LibraryItem> = withContext(Dispatchers.IO) {
-        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+    /** Filmler/VideoFetcher (video) ve Müzik/VideoFetcher (F2 ses) klasörlerindeki kayıtlar, yeniden eskiye. */
+    suspend fun list(limit: Int = 150): List<LibraryItem> = withContext(Dispatchers.IO) {
+        val q = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val video = if (q) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val audio = if (q) MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        (query(video, Environment.DIRECTORY_MOVIES, MediaStore.Video.VideoColumns.DURATION, limit) +
+            query(audio, Environment.DIRECTORY_MUSIC, MediaStore.Audio.AudioColumns.DURATION, limit))
+            .sortedByDescending { it.dateAddedSec }.take(limit)
+    }
+
+    private fun query(collection: Uri, dir: String, durationCol: String, limit: Int): List<LibraryItem> {
         val projection = arrayOf(
             MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
-            MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE, MediaStore.Video.VideoColumns.DURATION,
+            MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE, durationCol,
         )
         val (selection, args) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?" to arrayOf("${Environment.DIRECTORY_MOVIES}/${MediaStoreSaver.FOLDER}%")
+            "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?" to arrayOf("$dir/${MediaStoreSaver.FOLDER}%")
         } else {
             @Suppress("DEPRECATION")
-            "${MediaStore.MediaColumns.DATA} LIKE ?" to arrayOf("%/${Environment.DIRECTORY_MOVIES}/${MediaStoreSaver.FOLDER}/%")
+            "${MediaStore.MediaColumns.DATA} LIKE ?" to arrayOf("%/$dir/${MediaStoreSaver.FOLDER}/%")
         }
         val out = mutableListOf<LibraryItem>()
         runCatching {
@@ -39,7 +48,7 @@ class LibraryRepository(private val context: Context) {
                 }
             }
         }
-        out
+        return out
     }
 
     /** true: silindi. API 30+ sahibi olunmayan dosyada SecurityException fırlar; çağıran silme isteği başlatır. */

@@ -3,7 +3,9 @@
 Tarih: 2026-11-29 · Ortam: Linux x86-64 bulut çalışma alanı, OpenJDK 21.0.13, Gradle 8.14.3 (yerel), Kotlin 2.0.21 (Gradle'a gömülü derleyici), ffmpeg/ffprobe (yerel).
 **Ortam kısıtları:** Android SDK, emülatör ve fiziksel cihaz yok. Paket/bağımlılık indirme kapalı (Google Maven'a erişim yok).
 
-> **Özet:** Platformdan bağımsız indirme çekirdeği (`:core`) **derlendi ve gerçek HTTP + gerçek medya ile 34/34 testten geçti.** Android uygulama modülü (`:app`) **yazıldı ama bu ortamda derlenemedi, APK üretilemedi, cihazda çalıştırılamadı.** Derleme geçti demek cihazda indirmenin doğrulandığı anlamına gelmez; bu iki sonuç aşağıda ayrı raporlanıyor.
+> **0.2 güncellemesi:** `:core` testleri 59/59 geçti (F1–F12 testleri dahil; ham çıktı `docs/test-output-core.txt`). `:app` 0.2 katmanı yine derlenemedi. Ayrıntı ve eksikler `docs/04-surum-0.2-degisiklikler-ve-eksikler.md` dosyasında.
+>
+> **0.1 özeti:** Platformdan bağımsız indirme çekirdeği (`:core`) **derlendi ve gerçek HTTP + gerçek medya ile 34/34 testten geçti.** Android uygulama modülü (`:app`) **yazıldı ama bu ortamda derlenemedi, APK üretilemedi, cihazda çalıştırılamadı.** Derleme geçti demek cihazda indirmenin doğrulandığı anlamına gelmez; bu iki sonuç aşağıda ayrı raporlanıyor.
 
 ## 1. Gradle bağımlılık çözümleme ve derleme
 

@@ -156,3 +156,19 @@ object Json {
         }
     }
 }
+
+/** F9: "83", "1:23", "01:02:03", "1:23.5" → saniye. Geçersizse null. */
+object Clock {
+    fun parse(s: String?): Double? {
+        val t = s?.trim()?.replace(',', '.') ?: return null
+        if (t.isEmpty()) return null
+        val parts = t.split(':')
+        if (parts.size > 3 || parts.any { it.isEmpty() }) return null
+        val nums = parts.map { it.toDoubleOrNull() ?: return null }
+        if (nums.any { it < 0 } || nums.dropLast(1).any { it % 1.0 != 0.0 }) return null
+        if (parts.size > 1 && nums.drop(1).any { it >= 60 }) return null
+        return nums.fold(0.0) { acc, v -> acc * 60 + v }
+    }
+
+    fun format(seconds: Double): String = Format.duration(seconds).ifBlank { "00:00" }
+}

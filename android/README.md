@@ -1,6 +1,6 @@
-# VideoFetcher for Android (v0.1.0-android)
+# VideoFetcher for Android (v0.2.0-android)
 
-Masaüstü VideoFetcher'ın (WinUI 3) mevcut işlevlerinin Android'e taşınmış ilk sürümü. Ayrıntılı inceleme ve plan: [`docs/01-repo-inceleme-ve-plan.md`](docs/01-repo-inceleme-ve-plan.md) · Test sonuçları: [`docs/02-dogrulama.md`](docs/02-dogrulama.md) · Pazar, UI ve yol haritası: [`docs/03-pazar-ui-yol-haritasi.md`](docs/03-pazar-ui-yol-haritasi.md)
+Masaüstü VideoFetcher'ın (WinUI 3) Android sürümü. 0.2 ile UI B "Kontrol" ve F1–F12 eklendi. Değişiklikler ve **doğrulanmamış / eksik kısımlar**: [`docs/04-surum-0.2-degisiklikler-ve-eksikler.md`](docs/04-surum-0.2-degisiklikler-ve-eksikler.md). Ayrıntılı inceleme ve plan: [`docs/01-repo-inceleme-ve-plan.md`](docs/01-repo-inceleme-ve-plan.md) · Test sonuçları: [`docs/02-dogrulama.md`](docs/02-dogrulama.md) · Pazar, UI ve yol haritası: [`docs/03-pazar-ui-yol-haritasi.md`](docs/03-pazar-ui-yol-haritasi.md)
 
 ## Android Studio'da açma
 
@@ -17,11 +17,12 @@ Masaüstü VideoFetcher'ın (WinUI 3) mevcut işlevlerinin Android'e taşınmı�
 | İşlem | macOS / Linux | Windows |
 |---|---|---|
 | Çekirdek testleri | `./gradlew :core:test` | `gradlew.bat :core:test` |
-| Debug APK | `./gradlew :app:assembleDebug` | `gradlew.bat :app:assembleDebug` |
-| Lint | `./gradlew :app:lintDebug` | `gradlew.bat :app:lintDebug` |
-| Bağlı cihaza kur | `./gradlew :app:installDebug` | `gradlew.bat :app:installDebug` |
+| Debug APK (lite, MIT) | `./gradlew :app:assembleLiteDebug` | `gradlew.bat :app:assembleLiteDebug` |
+| Debug APK (full, yt-dlp, GPL-3.0) | `./gradlew :app:assembleFullDebug` | `gradlew.bat :app:assembleFullDebug` |
+| Lint | `./gradlew :app:lintLiteDebug` | `gradlew.bat :app:lintLiteDebug` |
+| Bağlı cihaza kur | `./gradlew :app:installLiteDebug` | `gradlew.bat :app:installLiteDebug` |
 
-Debug APK yolu: `android/app/build/outputs/apk/debug/app-debug.apk` (paket adı `io.github.nursallahh.videofetcher.debug`).
+Debug APK yolu: `android/app/build/outputs/apk/lite/debug/app-lite-debug.apk` (paket adı `io.github.nursallahh.videofetcher.debug`). `full` flavor yt-dlp içerir, GPL-3.0'dır ve Google Play'e uygun değildir.
 
 `:core:test` içindeki medya testleri `ffmpeg` ve `ffprobe` PATH'te varsa çalışır, yoksa atlanır (Assume).
 
@@ -33,10 +34,10 @@ Debug APK yolu: `android/app/build/outputs/apk/debug/app-debug.apk` (paket adı 
 
 ## Kullanım
 
-1. Ana ekrana bir `.m3u8`, `.mpd` ya da video bağlantısı yapıştırıp **İncele**'ye dokunun. Bağlantı bir web sayfasıysa uygulama kendi tarayıcısında açar.
-2. Tarayıcıda videoyu oynatın. Bulunan akışlar sağ altta "N video bulundu" olarak görünür.
-3. Kaliteyi seçip **İndir**'e dokunun. İlerleme hem ekranda hem bildirimde görünür ve iptal edilebilir.
-4. Tamamlanan dosya **Filmler/VideoFetcher** klasörüne kaydedilir. **Aç** / **Paylaş** düğmeleriyle ya da **İndirilenler** ekranından erişebilirsiniz.
+1. **Bul** sekmesinde bir sayfa ya da `.m3u8`/`.mpd`/video bağlantısı yazıp **Tara**'ya dokunun. Başka bir uygulamadan **Paylaş → VideoFetcher** ile de gönderebilirsiniz.
+2. Sayfada videoyu oynatın. Bulunan akışlar listede onay kutularıyla görünür. **Seçenekler**'den kalite, yalnızca ses, kırpma, altyazı, efekt, kayıt yeri ve dosya adı ayarlanır.
+3. **Seçilenleri sıraya ekle** ya da **Şimdi indir**. **Sıra** sekmesinde duraklatma, sürdürme, yeniden deneme, sıralama ve Yalnızca Wi-Fi seçenekleri var. Sıra, uygulama kapansa da korunur.
+4. Videolar **Filmler/VideoFetcher**, sesler **Müzik/VideoFetcher**, altyazılar **Download/VideoFetcher** klasörüne gider (ya da Ayarlar'da seçilen klasöre). **Dosyalar** sekmesinden oynatabilir, paylaşabilir ve silebilirsiniz.
 
 ## Mimari
 
@@ -44,13 +45,15 @@ Debug APK yolu: `android/app/build/outputs/apk/debug/app-debug.apk` (paket adı 
 android/
 ├── core/   saf Kotlin/JVM: HLS/DASH parser, alaka puanı, paralel range indirici,
 │           HLS segment indirici + birleştirici, indirme hattı (Remuxer arayüzü)
-└── app/    Android: Compose UI (Home/Browser/Library), MainViewModel,
-            DownloadCoordinator (sıralı kuyruk, StateFlow), DownloadService (foreground, dataSync),
-            MediaMuxerRemuxer (kayıpsız TS/fMP4 → MP4), MediaStoreSaver, MediaSniffer (WebView)
+│           + DASH SegmentTemplate/Timeline, devam (.part.state), kalıcı sıra, ayarlar, altyazı
+└── app/    Android: Compose UI B (Bul/Sıra/Dosyalar + Seçenekler/Ayarlar), MainViewModel,
+            DownloadCoordinator (kalıcı sıra, Wi-Fi/ağ izleme), DownloadService (foreground, dataSync),
+            MediaMuxerRemuxer (kayıpsız mux + kırpma), Media3VideoProcessor (HDR→SDR, sinema),
+            MediaStoreSaver (+SAF), MediaSniffer (WebView), extractor/ (lite: yok, full: yt-dlp)
 ```
 
-Veri akışı: `HomeScreen` → `MainViewModel.analyze()` → `CandidateResolver` → `UiState.primary/other` → `MainViewModel.download()` → `DownloadCoordinator.enqueue()` → `DownloadPipeline.run()` → `MediaStoreSaver.save()` → `DownloadJob(Done, savedUri)` → `JobCard` "Aç".
+Veri akışı: `FindScreen` → `MainViewModel.scan()` → `CandidateResolver` → `OptionsScreen` → `DownloadCoordinator.enqueue()` → `queue.json` → `DownloadPipeline.run()` → (`VideoProcessor`) → `MediaStoreSaver.save()` → `QueueScreen` "Oynat".
 
-## Bu sürümde olmayanlar (masaüstünde var)
+## Bu sürümde olmayanlar
 
-yt-dlp ile tarama, altyazı arama ve gömme, kırpma, HDR→SDR ve sinema iyileştirme, segmentli DASH (SegmentTemplate), çoklu sekme, yer imleri ve geçmiş, binge modu. Gerekçeler plan dokümanının §6 bölümünde.
+Binge modu, harici altyazı arama (OpenSubtitles), altyazı gömme, canlı/çok periyotlu DASH. Ayrıntılar `docs/04` §5'te.
