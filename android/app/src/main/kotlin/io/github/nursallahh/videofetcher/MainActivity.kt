@@ -122,7 +122,8 @@ class MainActivity : ComponentActivity() {
 
                 ModalNavigationDrawer(
                     drawerState = drawer,
-                    gesturesEnabled = ui.overlay == Overlay.None,
+                    // Kaydırma ile açılma kapalı: sayfada kaydırırken menü yanlışlıkla açılıyordu. Açıkken kaydırarak kapanır.
+                    gesturesEnabled = drawer.isOpen,
                     scrimColor = Color.Black.copy(alpha = 0.62f),
                     drawerContent = {
                         DrawerContent(
