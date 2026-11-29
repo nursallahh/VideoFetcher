@@ -84,4 +84,26 @@ public sealed class HlsAndPlannerTests
         int offset = VideoFetcher.Infrastructure.Download.HighSpeedDownloadManager.FindMpegTsSyncOffset(buf, buf.Length);
         Assert.Equal(20, offset);
     }
+
+    [Fact]
+    public void ParseMaster_AverageBandwidthDoesNotShadowBandwidth()
+    {
+        var parser = new HlsManifestParser();
+        string m3u8 = "#EXTM3U\n#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=500000,BANDWIDTH=900000,RESOLUTION=640x360\nv.m3u8\n";
+        var result = parser.Parse(m3u8, new Uri("https://x.com/m.m3u8"), "T", new Dictionary<string, string>());
+        Assert.Equal(900000L, result.Variants[0].BandwidthBps);
+    }
+
+    [Fact]
+    public void ParseMedia_ByteRangeSegmentsCarryOffsets()
+    {
+        var parser = new HlsManifestParser();
+        string m3u8 = "#EXTM3U\n#EXTINF:2,\n#EXT-X-BYTERANGE:1000@0\nall.ts\n#EXTINF:2,\n#EXT-X-BYTERANGE:500\nall.ts\n#EXT-X-ENDLIST\n";
+        var result = parser.Parse(m3u8, new Uri("https://x.com/i.m3u8"), "T", new Dictionary<string, string>());
+        Assert.Equal(2, result.Segments.Count);
+        Assert.Equal(0L, result.Segments[0].ByteRangeStart);
+        Assert.Equal(1000L, result.Segments[0].ByteRangeLength);
+        Assert.Equal(1000L, result.Segments[1].ByteRangeStart);
+        Assert.Equal(500L, result.Segments[1].ByteRangeLength);
+    }
 }

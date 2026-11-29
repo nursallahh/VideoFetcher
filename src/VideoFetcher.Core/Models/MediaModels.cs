@@ -23,7 +23,8 @@ public sealed record MediaStreamCandidate(
     string? PrefetchedManifestContent = null,
     string? MasterUrl = null);
 
-public sealed record HlsSegment(int Index, Uri Url, double DurationSeconds);
+/// <summary>ByteRangeLength doluysa segment, URL'nin yalnızca bu bayt aralığıdır (#EXT-X-BYTERANGE).</summary>
+public sealed record HlsSegment(int Index, Uri Url, double DurationSeconds, long? ByteRangeStart = null, long? ByteRangeLength = null);
 
 public sealed record HlsSubtitleTrack(string Language, string Name, Uri Url);
 

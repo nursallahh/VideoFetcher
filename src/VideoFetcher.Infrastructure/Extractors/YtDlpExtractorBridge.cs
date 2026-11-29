@@ -83,8 +83,12 @@ public sealed partial class YtDlpExtractorBridge : IExtractorBridge
             if (proc is null) return [];
 
             await using var reg = cancellationToken.Register(() => { try { if (!proc.HasExited) proc.Kill(true); } catch { } });
-            string stdout = await proc.StandardOutput.ReadToEndAsync(cancellationToken);
-            string stderr = await proc.StandardError.ReadToEndAsync(cancellationToken);
+            // TB-6: iki akış eşzamanlı okunur; stderr tamponu dolarsa süreç kilitlenmesin.
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
+            await Task.WhenAll(stdoutTask, stderrTask);
+            string stdout = stdoutTask.Result;
+            string stderr = stderrTask.Result;
             await proc.WaitForExitAsync(cancellationToken);
 
             if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
@@ -164,6 +168,20 @@ public sealed partial class YtDlpExtractorBridge : IExtractorBridge
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException("yt-dlp başlatılamadı.");
         await using var reg = cancellationToken.Register(() => { try { if (!proc.HasExited) proc.Kill(true); } catch { } });
 
+        // TB-6: stderr arka planda boşaltılır (yalnızca son 8 KB tutulur).
+        var errBuf = new System.Text.StringBuilder();
+        var stderrTask = Task.Run(async () =>
+        {
+            while (await proc.StandardError.ReadLineAsync(cancellationToken) is { } eline)
+            {
+                lock (errBuf)
+                {
+                    errBuf.AppendLine(eline);
+                    if (errBuf.Length > 8192) errBuf.Remove(0, errBuf.Length - 8192);
+                }
+            }
+        }, cancellationToken);
+
         while (await proc.StandardOutput.ReadLineAsync(cancellationToken) is { } line)
         {
             var m = PercentRegex().Match(line);
@@ -173,7 +191,9 @@ public sealed partial class YtDlpExtractorBridge : IExtractorBridge
             }
         }
 
-        string err = await proc.StandardError.ReadToEndAsync(cancellationToken);
+        await stderrTask;
+        string err;
+        lock (errBuf) err = errBuf.ToString();
         await proc.WaitForExitAsync(cancellationToken);
         if (proc.ExitCode != 0)
             throw new InvalidOperationException($"yt-dlp indirme hatası ({proc.ExitCode}): {err}");

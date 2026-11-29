@@ -12,7 +12,12 @@ namespace VideoFetcher.Infrastructure.Subtitles;
 public sealed partial class OpenSubtitlesService : ISubtitleService
 {
     private const string XmlRpcUrl = "https://api.opensubtitles.org/xml-rpc";
-    private const string VlSubUserAgent = "VLSub 0.11.1";
+    // TB-7: Önceden başka bir istemcinin ("VLSub 0.11.1") kimliği taklit ediliyordu. OpenSubtitles XML-RPC,
+    // kendi adına kayıtlı bir User-Agent ister; bu değer VIDEOFETCHER_OPENSUBTITLES_UA ortam değişkeninden okunur.
+    // Tanımlı değilse OpenSubtitles araması atlanır, diğer sağlayıcılar (Stremio, Podnapisi) çalışmaya devam eder.
+    private static readonly string? RegisteredUserAgent =
+        Environment.GetEnvironmentVariable("VIDEOFETCHER_OPENSUBTITLES_UA") is { Length: > 0 } ua ? ua : null;
+    private const string GenericUserAgent = "VideoFetcher/1.8";
 
     private readonly IHttpClientFactory _httpFactory;
     private readonly ILogger<OpenSubtitlesService> _logger;
@@ -110,6 +115,11 @@ public sealed partial class OpenSubtitlesService : ISubtitleService
     {
         try
         {
+            if (RegisteredUserAgent is null)
+            {
+                _logger.LogInformation("OpenSubtitles XML-RPC atlandı: kayıtlı User-Agent tanımlı değil (VIDEOFETCHER_OPENSUBTITLES_UA).");
+                return [];
+            }
             string? token = await LoginAnonymousAsync(client, ct);
             if (string.IsNullOrEmpty(token)) return [];
 
@@ -130,7 +140,7 @@ public sealed partial class OpenSubtitlesService : ISubtitleService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "VLSub XML-RPC altyazı arama hatası");
+            _logger.LogWarning(ex, "OpenSubtitles XML-RPC altyazı arama hatası");
         }
         return [];
     }
@@ -161,7 +171,7 @@ public sealed partial class OpenSubtitlesService : ISubtitleService
             """;
 
         using var req = new HttpRequestMessage(HttpMethod.Post, XmlRpcUrl) { Content = new StringContent(searchXml, Encoding.UTF8, "text/xml") };
-        req.Headers.TryAddWithoutValidation("User-Agent", VlSubUserAgent);
+        req.Headers.TryAddWithoutValidation("User-Agent", RegisteredUserAgent ?? GenericUserAgent);
         using var resp = await client.SendAsync(req, ct);
         if (!resp.IsSuccessStatusCode) return [];
 
@@ -250,7 +260,8 @@ public sealed partial class OpenSubtitlesService : ISubtitleService
 
     private static async Task<string?> LoginAnonymousAsync(HttpClient client, CancellationToken ct)
     {
-        const string loginXml = """
+        string agent = SecurityElement.Escape(RegisteredUserAgent ?? GenericUserAgent) ?? "";
+        string loginXml = $"""
             <?xml version="1.0"?>
             <methodCall>
               <methodName>LogIn</methodName>
@@ -258,13 +269,13 @@ public sealed partial class OpenSubtitlesService : ISubtitleService
                 <param><value><string></string></value></param>
                 <param><value><string></string></value></param>
                 <param><value><string>en</string></value></param>
-                <param><value><string>VLSub 0.11.1</string></value></param>
+                <param><value><string>{agent}</string></value></param>
               </params>
             </methodCall>
             """;
 
         using var req = new HttpRequestMessage(HttpMethod.Post, XmlRpcUrl) { Content = new StringContent(loginXml, Encoding.UTF8, "text/xml") };
-        req.Headers.TryAddWithoutValidation("User-Agent", VlSubUserAgent);
+        req.Headers.TryAddWithoutValidation("User-Agent", RegisteredUserAgent ?? GenericUserAgent);
         using var resp = await client.SendAsync(req, ct);
         if (!resp.IsSuccessStatusCode) return null;
 
@@ -286,7 +297,7 @@ public sealed partial class OpenSubtitlesService : ISubtitleService
             throw new InvalidOperationException("Altyazı indirme bağlantısı boş.");
 
         using var req = new HttpRequestMessage(HttpMethod.Get, candidate.DownloadUrlOrFileId);
-        req.Headers.TryAddWithoutValidation("User-Agent", VlSubUserAgent);
+        req.Headers.TryAddWithoutValidation("User-Agent", RegisteredUserAgent ?? GenericUserAgent);
         using var resp = await client.SendAsync(req, ct);
         resp.EnsureSuccessStatusCode();
 

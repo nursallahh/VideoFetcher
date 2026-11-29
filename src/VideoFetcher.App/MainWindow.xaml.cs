@@ -830,7 +830,7 @@ public sealed partial class MainWindow : Window
             if (string.IsNullOrWhiteSpace(safeName)) safeName = "video";
             Directory.CreateDirectory(workTempDir);
             string rawVideoPath = Path.Combine(workTempDir, "raw.mp4");
-            string finalPath = Path.Combine(outDir, $"{safeName}_{DateTime.Now:HHmmss}.mp4");
+            string finalPath = UniquePath(Path.Combine(outDir, $"{safeName}_{DateTime.Now:HHmmss}.mp4"));
             string m3u8Preview = "";
 
             var progress = new Progress<DownloadProgress>(p => DispatcherQueue.TryEnqueue(() =>
@@ -1023,7 +1023,7 @@ public sealed partial class MainWindow : Window
             string resTag = string.IsNullOrWhiteSpace(candidate.Resolution) ? "Video" : candidate.Resolution.Replace("x", "p");
             if (job.Subtitle is { } sub && _engine is FfmpegConversionEngine ffmpegEngine)
             {
-                finalPath = Path.Combine(outDir, $"{safeName}_{resTag}{extraTags}_{sub.Language.ToUpperInvariant()}-Sub_{DateTime.Now:HHmmss}.mp4");
+                finalPath = UniquePath(Path.Combine(outDir, $"{safeName}_{resTag}{extraTags}_{sub.Language.ToUpperInvariant()}-Sub_{DateTime.Now:HHmmss}.mp4"));
                 HudProgressLabel.Text = $"Altyazı indiriliyor ve gömülüyor ({sub.Language.ToUpperInvariant()})...";
                 string srtPath = Path.Combine(Path.GetTempPath(), $"sub_{Guid.NewGuid():N}.srt");
                 try
@@ -1042,20 +1042,20 @@ public sealed partial class MainWindow : Window
                 }
                 catch
                 {
-                    finalPath = Path.Combine(outDir, $"{safeName}_{resTag}{extraTags}_{DateTime.Now:HHmmss}.mp4");
-                    File.Move(rawVideoPath, finalPath, overwrite: true);
+                    finalPath = UniquePath(Path.Combine(outDir, $"{safeName}_{resTag}{extraTags}_{DateTime.Now:HHmmss}.mp4"));
+                    File.Move(rawVideoPath, finalPath, overwrite: false);
                 }
                 finally { try { File.Delete(srtPath); } catch { } }
             }
             else
             {
-                finalPath = Path.Combine(outDir, $"{safeName}_{resTag}{extraTags}_{DateTime.Now:HHmmss}.mp4");
-                File.Move(rawVideoPath, finalPath, overwrite: true);
+                finalPath = UniquePath(Path.Combine(outDir, $"{safeName}_{resTag}{extraTags}_{DateTime.Now:HHmmss}.mp4"));
+                File.Move(rawVideoPath, finalPath, overwrite: false);
             }
 
             string qualityInfo = _engine is FfmpegConversionEngine ff ? await ff.ProbeResolutionSummaryAsync(finalPath, ct) : candidate.Resolution;
             string audioInfo = _engine is FfmpegConversionEngine ffA ? await ffA.ProbeAudioCodecAsync(finalPath, ct) : "";
-            DiagnosticLogBox.Text = $"Kaynak: {candidate.Protocol} | URL: {candidate.Url}\nAyrı Ses: {candidate.SeparateAudioUrl ?? "Yok"}\nSes Kodeği: {(string.IsNullOrEmpty(audioInfo) ? "YOK" : audioInfo)} | Video: {qualityInfo}\nM3U8: {m3u8Preview}";
+            DiagnosticLogBox.Text = $"Kaynak: {candidate.Protocol} | URL: {RedactUrl(candidate.Url)}\nAyrı Ses: {(candidate.SeparateAudioUrl is { } sa ? RedactUrl(sa) : "Yok")}\nSes Kodeği: {(string.IsNullOrEmpty(audioInfo) ? "YOK" : audioInfo)} | Video: {qualityInfo}\nM3U8: {RedactQueries(m3u8Preview)}";
             double mb = new FileInfo(finalPath).Length / (1024.0 * 1024.0);
             HudProgress.Value = 100;
             HudProgressLabel.Text = $"Tamamlandı ✓ • {(string.IsNullOrEmpty(qualityInfo) ? candidate.Resolution : qualityInfo)} • {mb:F1} MB | {Path.GetFileName(finalPath)}";
@@ -1330,4 +1330,25 @@ public sealed partial class MainWindow : Window
         Directory.CreateDirectory(dir);
         Process.Start(new ProcessStartInfo("explorer.exe", dir) { UseShellExecute = true });
     }
+
+    /// <summary>TB-9: aynı adlı dosyanın üzerine yazmak yerine "ad (2).mp4" üretir.</summary>
+    private static string UniquePath(string path)
+    {
+        if (!File.Exists(path)) return path;
+        string dir = Path.GetDirectoryName(path)!;
+        string stem = Path.GetFileNameWithoutExtension(path);
+        string ext = Path.GetExtension(path);
+        for (int i = 2; ; i++)
+        {
+            string candidate = Path.Combine(dir, $"{stem} ({i}){ext}");
+            if (!File.Exists(candidate)) return candidate;
+        }
+    }
+
+    /// <summary>TB-10: teknik günlükte sorgu dizesi (token/imza) gösterilmez.</summary>
+    private static string RedactUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.GetLeftPart(UriPartial.Path) + (string.IsNullOrEmpty(u.Query) ? "" : "?…") : "[url]";
+
+    private static string RedactQueries(string text) =>
+        System.Text.RegularExpressions.Regex.Replace(text ?? "", @"\?[^\s|""']+", "?…");
 }
