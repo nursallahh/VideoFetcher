@@ -33,7 +33,7 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        _ = Services.GetRequiredService<ToolBootstrapService>().EnsureToolsReadyAsync(CancellationToken.None);
+        // TB-2: araç kurulumu MainWindow'daki izin diyaloğundan sonra başlar (OnWindowFirstActivated).
         _window = new MainWindow(Services);
         _window.Activate();
     }

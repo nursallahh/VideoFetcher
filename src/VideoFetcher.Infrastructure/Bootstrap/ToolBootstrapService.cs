@@ -108,11 +108,13 @@ public sealed class ToolBootstrapService
     {
         Directory.CreateDirectory(ToolsDirectory);
         string ytDlpPath = Path.Combine(ToolsDirectory, "yt-dlp.exe");
+        // TB-2: eksik araçlar yalnızca kullanıcı onayıyla (DownloadMissingToolsAsync) indirilir.
         if (!IsToolAvailable("yt-dlp.exe"))
         {
-            await DownloadMissingToolsAsync(null, ct);
+            await Task.CompletedTask;
+            return;
         }
-        else if (File.Exists(ytDlpPath))
+        if (File.Exists(ytDlpPath))
         {
             _ = TryPeriodicUpdateAsync(ytDlpPath);
         }

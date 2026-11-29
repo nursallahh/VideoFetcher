@@ -47,12 +47,55 @@ public sealed class HighSpeedDownloadManager : IHighSpeedDownloadManager
             _                    => Math.Min(options.ChunkSizeBytes, 2L * 1024 * 1024)
         };
 
-        if (!supportsRange || totalBytes <= adaptiveChunkSize)
+        // TB-4: önce .part dosyasına yazılır; boyut doğrulanınca nihai ada taşınır, hata/iptalde silinir.
+        string partPath = destinationPath + ".part";
+        TryDelete(partPath);
+        try
         {
-            await DownloadSingleStreamAsync(client, url, headers, destinationPath, cancellationToken);
-            progress?.Report(new DownloadProgress(jobId, JobState.Done, 1, 1, 100, "Tek akışta indirildi"));
+            if (!supportsRange || totalBytes <= adaptiveChunkSize)
+            {
+                await DownloadSingleStreamAsync(client, url, headers, partPath, totalBytes, progress, jobId, cancellationToken);
+            }
+            else
+            {
+                try
+                {
+                    await DownloadRangesAsync(client, url, headers, partPath, totalBytes, adaptiveChunkSize, progress, jobId, cancellationToken);
+                }
+                catch (RangeNotHonoredException)
+                {
+                    // TB-3: sunucu Accept-Ranges dediği halde 200 + tam gövde döndü; parçaları birleştirmek dosyayı bozardı.
+                    _logger.LogWarning("Job {JobId}: sunucu Range isteğini yok saydı, tek akışa geçiliyor.", jobId);
+                    TryDelete(partPath);
+                    await DownloadSingleStreamAsync(client, url, headers, partPath, totalBytes, progress, jobId, cancellationToken);
+                }
+            }
+
+            long actual = new FileInfo(partPath).Length;
+            if (totalBytes > 0 && actual != totalBytes)
+                throw new IOException($"İndirme eksik kaldı ({actual}/{totalBytes} bayt).");
+            File.Move(partPath, destinationPath, overwrite: true);
+            progress?.Report(new DownloadProgress(jobId, JobState.Downloading, (int)(actual / 1024), (int)(Math.Max(actual, totalBytes) / 1024), 100, "İndirildi"));
             return destinationPath;
         }
+        catch
+        {
+            TryDelete(partPath);
+            throw;
+        }
+    }
+
+    private async Task DownloadRangesAsync(
+        HttpClient client,
+        Uri url,
+        IReadOnlyDictionary<string, string> headers,
+        string partPath,
+        long totalBytes,
+        long adaptiveChunkSize,
+        IProgress<DownloadProgress>? progress,
+        string jobId,
+        CancellationToken cancellationToken)
+    {
 
         var ranges = new List<(int Index, long Start, long End)>();
         int idx = 0;
@@ -67,7 +110,7 @@ public sealed class HighSpeedDownloadManager : IHighSpeedDownloadManager
         int maxCap = 64;
         using var gate = new AdaptiveChannelGate(initialChannels: Math.Min(32, maxCap), minChannels: 8, maxChannels: maxCap);
 
-        using SafeFileHandle handle = File.OpenHandle(destinationPath, FileMode.Create, FileAccess.Write, FileShare.Write, FileOptions.Asynchronous);
+        using SafeFileHandle handle = File.OpenHandle(partPath, FileMode.Create, FileAccess.Write, FileShare.Write, FileOptions.Asynchronous);
         RandomAccess.SetLength(handle, totalBytes);
 
         var workers = ranges.Select(async chunk =>
@@ -94,7 +137,16 @@ public sealed class HighSpeedDownloadManager : IHighSpeedDownloadManager
 
         await Task.WhenAll(workers);
         _logger.LogInformation("Job {JobId}: {Bytes} bayt adaptif {Threads} kanal ile indirildi.", jobId, totalBytes, gate.CurrentLimit);
-        return destinationPath;
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { /* yok say */ }
+    }
+
+    private sealed class RangeNotHonoredException : Exception
+    {
+        public RangeNotHonoredException() : base("Sunucu Range isteğini yok saydı.") { }
     }
 
     public async Task<string> DownloadHlsSegmentsAsync(
@@ -127,9 +179,10 @@ public sealed class HighSpeedDownloadManager : IHighSpeedDownloadManager
             {
                 string localPath = Path.Combine(workingDirectory, $"seg_{seg.Index:D5}.ts");
                 long bytes = 0;
-                if (!File.Exists(localPath))
+                // TB-5: yalnızca tamamlanmış segment yeniden kullanılır; yarım kalanlar .part olarak kalır ve üzerine yazılır.
+                if (!File.Exists(localPath) || new FileInfo(localPath).Length == 0)
                 {
-                    bytes = await DownloadSegmentWithRetryAsync(client, seg.Url, headers, localPath, gate, cancellationToken);
+                    bytes = await DownloadSegmentWithRetryAsync(client, seg, headers, localPath, gate, cancellationToken);
                 }
                 else
                 {
@@ -173,7 +226,7 @@ public sealed class HighSpeedDownloadManager : IHighSpeedDownloadManager
             if (pn >= 8)
             {
                 string box = System.Text.Encoding.ASCII.GetString(probe, 4, 4);
-                if (box is "ftyp" or "styp" or "sidx" or "moof") isFmp4 = true;
+                if (box is "ftyp" or "styp" or "sidx" or "moof" or "moov") isFmp4 = true;
                 else if (probe[0] == 0xFF && (probe[1] & 0xF0) == 0xF0) isAdtsAac = true;
                 else if (probe[0] == 0x47 || FindMpegTsSyncOffset(probe, pn) > 0) isTs = true;
             }
@@ -225,12 +278,32 @@ public sealed class HighSpeedDownloadManager : IHighSpeedDownloadManager
         IReadOnlyDictionary<string, string> headers,
         CancellationToken ct)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Head, url);
-        foreach (var kv in headers) req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
-        using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-        bool accepts = resp.Headers.AcceptRanges.Contains("bytes", StringComparer.OrdinalIgnoreCase);
-        long len = resp.Content.Headers.ContentLength ?? 0;
-        return (accepts && len > 0, len);
+        // TB-8: HEAD'i reddeden (405/403) sunucularda durum kodu kontrol edilmeden "range yok" sayılıyordu.
+        try
+        {
+            using var head = new HttpRequestMessage(HttpMethod.Head, url);
+            foreach (var kv in headers) head.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+            using var resp = await client.SendAsync(head, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (resp.IsSuccessStatusCode)
+            {
+                bool accepts = resp.Headers.AcceptRanges.Contains("bytes", StringComparer.OrdinalIgnoreCase);
+                long len = resp.Content.Headers.ContentLength ?? 0;
+                if (accepts && len > 0) return (true, len);
+            }
+        }
+        catch (HttpRequestException) { /* GET ile yokla */ }
+
+        using var get = new HttpRequestMessage(HttpMethod.Get, url);
+        foreach (var kv in headers) get.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+        get.Headers.Range = new RangeHeaderValue(0, 0);
+        using var gresp = await client.SendAsync(get, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (gresp.StatusCode == HttpStatusCode.PartialContent)
+        {
+            long? total = gresp.Content.Headers.ContentRange?.Length;
+            return (total is > 0, total ?? 0);
+        }
+        gresp.EnsureSuccessStatusCode();
+        return (false, gresp.Content.Headers.ContentLength ?? 0);
     }
 
     private static async Task<bool> DownloadChunkWithRetryAsync(
@@ -260,18 +333,28 @@ public sealed class HighSpeedDownloadManager : IHighSpeedDownloadManager
                     throw new HttpRequestException($"HTTP {(int)resp.StatusCode}");
                 }
                 resp.EnsureSuccessStatusCode();
+                // TB-3: 200 + tam gövdeyi parçanın ofsetine yazmak dosyayı bozar.
+                if (resp.StatusCode != HttpStatusCode.PartialContent) throw new RangeNotHonoredException();
+                var cr = resp.Content.Headers.ContentRange;
+                if (cr is { From: not null } && (cr.From != start || cr.To != end))
+                    throw new IOException("Sunucu farklı bir bayt aralığı döndürdü.");
 
                 await using var stream = await resp.Content.ReadAsStreamAsync(ct);
                 byte[] buffer = new byte[IoBufferBytes];
+                long expected = end - start + 1;
                 long writeOffset = start;
                 int read;
-                while ((read = await stream.ReadAsync(buffer, ct)) > 0)
+                while (writeOffset - start < expected &&
+                       (read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, expected - (writeOffset - start))), ct)) > 0)
                 {
                     await RandomAccess.WriteAsync(handle, buffer.AsMemory(0, read), writeOffset, ct);
                     writeOffset += read;
                 }
+                if (writeOffset - start != expected)
+                    throw new IOException($"Parça eksik indi ({writeOffset - start}/{expected}).");
                 return hadThrottle;
             }
+            catch (RangeNotHonoredException) { throw; }
             catch when (attempt < 4 && !ct.IsCancellationRequested)
             {
                 if (!hadThrottle) gate.ReportThrottle();
@@ -283,18 +366,23 @@ public sealed class HighSpeedDownloadManager : IHighSpeedDownloadManager
 
     private static async Task<long> DownloadSegmentWithRetryAsync(
         HttpClient client,
-        Uri url,
+        HlsSegment seg,
         IReadOnlyDictionary<string, string> headers,
         string path,
         AdaptiveChannelGate gate,
         CancellationToken ct)
     {
+        Uri url = seg.Url;
+        string partPath = path + ".part";
         for (int attempt = 1; attempt <= 4; attempt++)
         {
             try
             {
                 using var req = new HttpRequestMessage(HttpMethod.Get, url);
                 foreach (var kv in headers) req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+                // TB-14: #EXT-X-BYTERANGE segmentleri yalnızca kendi bayt aralığını ister.
+                if (seg.ByteRangeLength is long brLen)
+                    req.Headers.Range = new RangeHeaderValue(seg.ByteRangeStart ?? 0, (seg.ByteRangeStart ?? 0) + brLen - 1);
                 using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
                 if (resp.StatusCode == HttpStatusCode.TooManyRequests || resp.StatusCode == HttpStatusCode.ServiceUnavailable)
                 {
@@ -302,19 +390,33 @@ public sealed class HighSpeedDownloadManager : IHighSpeedDownloadManager
                     throw new HttpRequestException($"HTTP {(int)resp.StatusCode}");
                 }
                 resp.EnsureSuccessStatusCode();
+                if (seg.ByteRangeLength is not null && resp.StatusCode != HttpStatusCode.PartialContent)
+                    throw new NotSupportedException("Sunucu HLS bayt aralığı isteğini desteklemiyor.");
 
-                await using var input = await resp.Content.ReadAsStreamAsync(ct);
-                await using var output = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, IoBufferBytes, useAsync: true);
-                await input.CopyToAsync(output, IoBufferBytes, ct);
-                return output.Length;
+                long length;
+                long? expectedLength = resp.Content.Headers.ContentLength;
+                await using (var input = await resp.Content.ReadAsStreamAsync(ct))
+                await using (var output = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, IoBufferBytes, useAsync: true))
+                {
+                    await input.CopyToAsync(output, IoBufferBytes, ct);
+                    length = output.Length;
+                }
+                if (length == 0 || (expectedLength is long el && el != length))
+                    throw new IOException("Segment yarıda kesildi.");
+                File.Move(partPath, path, overwrite: true);
+                return length;
             }
+            catch (NotSupportedException) { TryDelete(partPath); throw; }
             catch when (attempt < 4 && !ct.IsCancellationRequested)
             {
+                TryDelete(partPath);
                 gate.ReportThrottle();
                 await Task.Delay(TimeSpan.FromMilliseconds(250 * Math.Pow(2, attempt - 1) + Random.Shared.Next(50, 150)), ct);
             }
         }
-        throw new HttpRequestException($"Segment indirilemedi: {url}");
+        TryDelete(partPath);
+        // TB-10: hata mesajında sorgu dizesi (token) yer almaz.
+        throw new HttpRequestException($"Segment indirilemedi: {url.GetLeftPart(UriPartial.Path)}");
     }
 
     private static async Task DownloadSingleStreamAsync(
@@ -322,15 +424,37 @@ public sealed class HighSpeedDownloadManager : IHighSpeedDownloadManager
         Uri url,
         IReadOnlyDictionary<string, string> headers,
         string path,
+        long knownTotal,
+        IProgress<DownloadProgress>? progress,
+        string jobId,
         CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         foreach (var kv in headers) req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
         using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
         resp.EnsureSuccessStatusCode();
+        long expected = resp.Content.Headers.ContentLength ?? knownTotal;
         await using var input = await resp.Content.ReadAsStreamAsync(ct);
         await using var output = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, IoBufferBytes, useAsync: true);
-        await input.CopyToAsync(output, IoBufferBytes, ct);
+        // TB-12: tek akışta da bayt bazlı ilerleme.
+        byte[] buffer = new byte[IoBufferBytes];
+        long done = 0;
+        int read;
+        var lastReport = Stopwatch.StartNew();
+        while ((read = await input.ReadAsync(buffer, ct)) > 0)
+        {
+            await output.WriteAsync(buffer.AsMemory(0, read), ct);
+            done += read;
+            if (progress != null && lastReport.ElapsedMilliseconds > 200)
+            {
+                lastReport.Restart();
+                double pct = expected > 0 ? Math.Min(99.9, Math.Round(done * 100.0 / expected, 1)) : 0;
+                progress.Report(new DownloadProgress(jobId, JobState.Downloading, (int)(done / 1024), (int)(Math.Max(expected, done) / 1024), pct,
+                    expected > 0 ? $"Tek bağlantı • %{pct:F1}" : $"Tek bağlantı • {done / 1048576} MB"));
+            }
+        }
+        if (expected > 0 && done != expected)
+            throw new IOException($"Bağlantı yarıda kesildi ({done}/{expected} bayt).");
     }
 
     /// <summary>
