@@ -10,6 +10,19 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.HslAdjustment
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.OverlaySettings
+import androidx.media3.effect.StaticOverlaySettings
+import androidx.media3.effect.TextOverlay
+import com.google.common.collect.ImmutableList
+import android.graphics.Color as AndroidColor
+import android.media.MediaMetadataRetriever
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.AbsoluteSizeSpan
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import io.github.nursallahh.videofetcher.core.util.Subtitles
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -38,8 +51,8 @@ import java.util.concurrent.atomic.AtomicReference
 class Media3VideoProcessor(private val context: Context) : VideoProcessor {
     private val main = Handler(Looper.getMainLooper())
 
-    override fun process(input: File, output: File, effect: VideoEffect, progress: (Double) -> Unit) {
-        if (effect == VideoEffect.None) { input.copyTo(output, overwrite = true); return }
+    override fun process(input: File, output: File, effect: VideoEffect, progress: (Double) -> Unit, burnIn: List<Subtitles.Cue>?) {
+        if (effect == VideoEffect.None && burnIn.isNullOrEmpty()) { input.copyTo(output, overwrite = true); return }
         if (effect == VideoEffect.HdrToSdr && Build.VERSION.SDK_INT < 29) {
             throw DownloadException(ErrorKind.Unsupported, "HDR → SDR dönüştürme Android 10 ve üstünde desteklenir.")
         }
@@ -49,10 +62,13 @@ class Media3VideoProcessor(private val context: Context) : VideoProcessor {
 
         main.post {
             try {
-                val videoEffects = if (effect == VideoEffect.Cinema) {
+                val videoEffects = mutableListOf<androidx.media3.common.Effect>()
+                if (effect == VideoEffect.Cinema) {
                     // ffmpeg eq=contrast=1.08:saturation=1.15 yaklaşık karşılığı
-                    listOf(Contrast(0.08f), HslAdjustment.Builder().adjustSaturation(15f).build())
-                } else emptyList()
+                    videoEffects += Contrast(0.08f)
+                    videoEffects += HslAdjustment.Builder().adjustSaturation(15f).build()
+                }
+                if (!burnIn.isNullOrEmpty()) videoEffects += OverlayEffect(ImmutableList.of(SubtitleOverlay(burnIn, videoHeight(input))))
                 val item = EditedMediaItem.Builder(MediaItem.fromUri(android.net.Uri.fromFile(input)))
                     .setEffects(Effects(emptyList(), videoEffects))
                     .build()
@@ -89,6 +105,36 @@ class Media3VideoProcessor(private val context: Context) : VideoProcessor {
             output.delete()
             throw DownloadException(ErrorKind.Remux, "Görüntü işlenemedi: ${e.message ?: e.javaClass.simpleName}. Bu cihaz bu işlemi desteklemiyor olabilir.", e)
         }
+    }
+
+    private fun videoHeight(f: File): Int = runCatching {
+        val r = MediaMetadataRetriever()
+        try { r.setDataSource(f.path); r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() } finally { r.release() }
+    }.getOrNull() ?: 720
+
+    /**
+     * Altyazıyı görüntünün alt ortasına yakar: beyaz yazı, yarı saydam siyah zemin. Boş metin bitmap oluşturamadığı için
+     * altyazı olmayan anlarda tek boşluk döner.
+     */
+    private class SubtitleOverlay(private val cues: List<Subtitles.Cue>, height: Int) : TextOverlay() {
+        private val sizePx = maxOf(22, height / 16)
+        private val settings = StaticOverlaySettings.Builder()
+            .setOverlayFrameAnchor(0f, -1f)
+            .setBackgroundFrameAnchor(0f, -0.88f)
+            .build()
+
+        override fun getText(presentationTimeUs: Long): SpannableString {
+            val ms = presentationTimeUs / 1000
+            val text = cues.firstOrNull { ms in it.startMs until it.endMs }?.text?.replace(Regex("<[^>]+>"), "")?.trim().orEmpty()
+            val s = SpannableString(if (text.isEmpty()) " " else " $text ")
+            val end = s.length
+            s.setSpan(ForegroundColorSpan(AndroidColor.WHITE), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (text.isNotEmpty()) s.setSpan(BackgroundColorSpan(0xAA000000.toInt()), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            s.setSpan(AbsoluteSizeSpan(sizePx), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            return s
+        }
+
+        override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
     }
 
     private fun pollProgress(t: Transformer, progress: (Double) -> Unit, done: CountDownLatch) {

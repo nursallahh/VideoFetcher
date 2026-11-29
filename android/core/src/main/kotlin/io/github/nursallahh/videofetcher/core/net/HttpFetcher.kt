@@ -26,6 +26,8 @@ class HttpResponse(
         return Triple(m.groupValues[1].toLong(), m.groupValues[2].toLong(), m.groupValues[3].toLongOrNull())
     }
     override fun close() { runCatching { body?.close() }; onClose() }
+    /** Aynı yanıt, gövdesi sarmalanmış (hız sınırı gibi). */
+    fun withBody(newBody: InputStream?) = HttpResponse(code, headers, newBody, finalUrl, onClose)
 }
 
 /** Ağ soyutlaması; testlerde ve Android'de aynı uygulama (HttpURLConnection) kullanılır. */

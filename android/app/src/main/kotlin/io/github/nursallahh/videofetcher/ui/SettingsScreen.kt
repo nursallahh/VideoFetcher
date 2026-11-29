@@ -3,7 +3,9 @@ package io.github.nursallahh.videofetcher.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -26,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.nursallahh.videofetcher.core.store.AppSettings
+import io.github.nursallahh.videofetcher.core.store.NextEpisodeMode
 import io.github.nursallahh.videofetcher.core.util.FileNameTemplate
 import io.github.nursallahh.videofetcher.core.util.QualityPreset
 
@@ -44,6 +47,23 @@ fun SettingsScreen(settings: AppSettings, vm: MainViewModel, extractorName: Stri
             Text("Mobil veride", color = Vf.Text, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
             Column(Modifier.selectableGroup()) {
                 QualityPreset.entries.filter { it != QualityPreset.Ask }.forEach { p -> RadioLine(p.label, settings.mobilePreset == p) { vm.updateSettings { it.copy(mobilePreset = p) } } }
+            }
+            VfDivider()
+            Section("İNDİRME")
+            SettingRow("Aynı anda indirme", "Sıradaki işlerden en çok bu kadarı birlikte iner") {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (1..3).forEach { n -> VfChip("$n", { vm.updateSettings { it.copy(maxConcurrent = n) } }, active = settings.maxConcurrent == n) }
+                }
+            }
+            Text("Hız sınırı (tüm indirmeler toplamı)", color = Vf.Text, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0 to "Sınırsız", 512 to "512 KB/s", 1024 to "1 MB/s", 2048 to "2 MB/s", 5120 to "5 MB/s", 10240 to "10 MB/s").forEach { (k, label) ->
+                    VfChip(label, { vm.updateSettings { it.copy(speedLimitKBps = k) } }, active = settings.speedLimitKBps == k)
+                }
+            }
+            Text("Bir bölüm bitince sonraki bölüm", color = Vf.Text, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            Column(Modifier.selectableGroup()) {
+                NextEpisodeMode.entries.forEach { m -> RadioLine(m.label + if (m == NextEpisodeMode.Ask) " (uygulama içinde sorar)" else "", settings.nextEpisode == m) { vm.updateSettings { it.copy(nextEpisode = m) } } }
             }
             VfDivider()
             Section("AĞ")

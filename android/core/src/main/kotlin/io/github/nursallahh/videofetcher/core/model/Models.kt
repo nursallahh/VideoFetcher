@@ -122,4 +122,6 @@ data class DownloadOptions(
     val subtitle: SubtitleTrack? = null,
     /** F5: hata/iptalde ara dosyaları koru; sonraki çalıştırmada kaldığı yerden devam et. */
     val resumable: Boolean = true,
+    /** Altyazıyı görüntüye yak (yeniden kodlar; her oynatıcıda görünür). [subtitle] gerekir. */
+    val burnSubtitles: Boolean = false,
 )

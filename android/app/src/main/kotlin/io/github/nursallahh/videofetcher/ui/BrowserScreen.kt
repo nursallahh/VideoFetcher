@@ -9,7 +9,9 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,12 +51,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -91,12 +98,16 @@ fun BrowserScreen(
     var webView by remember { mutableStateOf<WebView?>(null) }
     val adBlock by rememberUpdatedState(settings.adBlock)
     val focus = LocalFocusManager.current
+    var episodesOpen by remember { mutableStateOf(false) }
+    // Tablet / yatay: bulunan videolar alttan değil sağdan panel olarak açılır.
+    val sidePanel = LocalConfiguration.current.screenWidthDp >= 720
+    val showSheet = ui.hasResults || ui.protectedSystem != null || activeDownloads > 0 || ui.batch != null
     BackHandler(enabled = isTop && webView?.canGoBack() == true) { webView?.goBack() }
 
     Column(Modifier.fillMaxSize().background(Vf.Bg)) {
         // Tek satır: menü · adres · sekmeler
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            VfIconButton(VfIcons.Menu, "Menüyü aç", onOpenDrawer)
+            if (!LocalWideLayout.current) VfIconButton(VfIcons.Menu, "Menüyü aç", onOpenDrawer)
             AddressField(ui, settings, vm, webView, Modifier.weight(1f)) { focus.clearFocus(); vm.scan() }
             Box(
                 Modifier.size(44.dp).shadow(4.dp, RoundedCornerShape(12.dp), ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.45f))
@@ -112,7 +123,8 @@ fun BrowserScreen(
         if (ui.analyzing || ui.extracting) LoadingRow(if (ui.extracting) "yt-dlp ile çözümleniyor…" else "Sayfa inceleniyor…")
         ui.error?.let { NoticeCard(VfIcons.Close, "İncelenemedi", it, isError = true, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
 
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+        Row(Modifier.fillMaxWidth().weight(1f)) {
+        Box(Modifier.weight(1f).fillMaxHeight()) {
             val url = ui.browserUrl
             if (url != null) {
                 AndroidView(
@@ -133,6 +145,7 @@ fun BrowserScreen(
                             MediaSniffer(
                                 onCandidate = vm::onBrowserCandidate, onDrm = vm::onBrowserDrm, onPageChanged = vm::onBrowserPageChanged,
                                 onTitle = vm::onBrowserTitle, adBlockEnabled = { adBlock }, onSubtitle = vm::onBrowserSubtitle,
+                                onLinks = vm::onPageLinks,
                             ).attach(this)
                             loadUrl(url)
                             webView = this
@@ -145,17 +158,54 @@ fun BrowserScreen(
                 EmptyHint()
             }
 
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+            if (!sidePanel) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                 AnimatedVisibility(
-                    visible = ui.hasResults || ui.protectedSystem != null || activeDownloads > 0,
+                    visible = showSheet,
                     enter = slideInVertically(tween(420, easing = VfEase)) { it } + fadeIn(tween(300)),
                     exit = slideOutVertically(tween(280, easing = VfEase)) { it } + fadeOut(tween(200)),
                 ) {
-                    FoundSheet(ui, vm, activeDownloads, totalSpeed, onOpenDownloads)
+                    FoundSheet(ui, vm, activeDownloads, totalSpeed, onOpenDownloads) { episodesOpen = true }
+                }
+            }
+            BatchWebView(vm)
+        }
+            if (sidePanel) AnimatedVisibility(
+                visible = showSheet,
+                enter = slideInHorizontally(tween(380, easing = VfEase)) { it } + fadeIn(tween(260)),
+                exit = slideOutHorizontally(tween(260, easing = VfEase)) { it } + fadeOut(tween(180)),
+            ) {
+                Box(Modifier.width(380.dp).fillMaxHeight().padding(start = 8.dp)) {
+                    FoundSheet(ui, vm, activeDownloads, totalSpeed, onOpenDownloads, side = true) { episodesOpen = true }
                 }
             }
         }
     }
+    if (episodesOpen) EpisodeSheet(ui, vm) { episodesOpen = false }
+}
+
+/** Toplu bölüm indirmede bölüm sayfalarını görünmeden açan tarayıcı (kullanıcı görmez, sesi kapalı). */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun BatchWebView(vm: MainViewModel) {
+    val url by vm.batchUrl.collectAsStateWithLifecycle()
+    val target = url ?: return
+    AndroidView(
+        modifier = Modifier.size(2.dp).alpha(0f).clearAndSetSemantics { },
+        factory = { ctx ->
+            WebView(ctx).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.mediaPlaybackRequiresUserGesture = false
+                MediaSniffer(
+                    onCandidate = vm::onBatchCandidate, onDrm = {}, onPageChanged = {}, onTitle = {},
+                    adBlockEnabled = { true }, onSubtitle = vm::onBatchSubtitle, autoplay = true,
+                ).attach(this)
+                loadUrl(target)
+            }
+        },
+        update = { wv -> if (wv.url != target && wv.originalUrl != target) wv.loadUrl(target) },
+        onRelease = { it.stopLoading(); it.destroy() },
+    )
 }
 
 @Composable
@@ -205,17 +255,18 @@ private fun AddressField(ui: UiState, settings: AppSettings, vm: MainViewModel, 
 }
 
 @Composable
-private fun FoundSheet(ui: UiState, vm: MainViewModel, activeDownloads: Int, totalSpeed: Long, onOpenDownloads: () -> Unit) {
+private fun FoundSheet(ui: UiState, vm: MainViewModel, activeDownloads: Int, totalSpeed: Long, onOpenDownloads: () -> Unit, side: Boolean = false, onEpisodes: () -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val labels = remember(ui.all) { Labels.qualities(ui.all) }
     val usable = ui.primary.filter { it.unsupportedReason == null }
     val best = usable.firstOrNull { it.id in ui.selectedIds } ?: usable.firstOrNull { !it.audioOnly } ?: usable.firstOrNull()
     val rest = usable.filter { it.id != best?.id }
+    val shape = if (side) RoundedCornerShape(18.dp) else RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
     Column(
         Modifier.fillMaxWidth()
-            .shadow(24.dp, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp), ambientColor = Color.Black, spotColor = Color.Black)
-            .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).background(Vf.Surface)
-            .heightIn(max = if (expanded) 560.dp else 420.dp)
+            .shadow(24.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(shape).background(Vf.Surface)
+            .then(if (side) Modifier.fillMaxHeight() else Modifier.heightIn(max = if (expanded) 560.dp else 420.dp))
             .animateContentSize(tween(VfMotionMs, easing = VfEase))
             .verticalScroll(rememberScrollState())
             .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp),
@@ -241,6 +292,20 @@ private fun FoundSheet(ui: UiState, vm: MainViewModel, activeDownloads: Int, tot
             }
         }
 
+        ui.batch?.let { b ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Vf.AccentSoft).heightIn(min = 44.dp).padding(start = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Vf.AccentSoftText)
+                Text(
+                    "Bölümler aranıyor ${b.done + 1}/${b.total}" + (b.current?.let { " · ${it.title}" } ?: ""),
+                    color = Vf.AccentSoftText, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                )
+                VfButton("Durdur", vm::cancelBatch, kind = BtnKind.Ghost, height = 40.dp)
+            }
+        }
+
         ui.protectedSystem?.let {
             NoticeCard(VfIcons.Lock, "Korumalı içerik — indirilemez", "Bu video DRM ya da şifreleme ($it) ile korunuyor. VideoFetcher korumalı içeriği indirmez.", isError = true)
         }
@@ -257,6 +322,9 @@ private fun FoundSheet(ui: UiState, vm: MainViewModel, activeDownloads: Int, tot
                     rest.take(3).forEach { c -> QualityTile(c, labels[c.id] ?: Labels.quality(c), Modifier.weight(1f)) { vm.openOptions(c.id) } }
                     repeat(3 - rest.take(3).size) { Spacer(Modifier.weight(1f)) }
                 }
+            }
+            if (ui.episodes.size >= 2) {
+                VfChip("Bölümler (${ui.episodes.size}) · toplu indir", onEpisodes, icon = VfIcons.Download)
             }
             if (rest.size > 3 || ui.other.isNotEmpty()) {
                 Text(
@@ -329,5 +397,43 @@ private fun EmptyHint() {
         Text("Bir video bulalım", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Vf.Text)
         Text("Üstteki kutuya bir site adresi ya da .m3u8 / .mpd / video bağlantısı yazın. Sayfada videoyu oynatın; bulunan videolar alttan çıkar.", color = Vf.TextSoft, fontSize = 15.sp)
         Text("Başka bir uygulamadan Paylaş → VideoFetcher ile de gönderebilirsiniz. DRM ile korunan içerik indirilmez.", color = Vf.Muted, fontSize = 13.sp)
+    }
+}
+
+
+/** Sayfada bulunan aynı dizinin bölümleri: seçip tek seferde indirme. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun EpisodeSheet(ui: UiState, vm: MainViewModel, onClose: () -> Unit) {
+    val current = ui.browserUrl?.let { io.github.nursallahh.videofetcher.core.util.Episodes.numberOf(it) }
+    var picked by remember(ui.episodes) { mutableStateOf(ui.episodes.filter { current != null && it.number > current }.map { it.url }.toSet()) }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onClose, containerColor = Vf.Surface) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Bölümler", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Vf.Text)
+            Text("Seçilen bölümler sırayla açılır, video bulunursa ön ayardaki kalitede sıraya eklenir.", fontSize = 13.sp, color = Vf.Muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                VfChip("Sonrakilerin hepsi", { picked = ui.episodes.filter { current != null && it.number > current }.map { it.url }.toSet() })
+                VfChip("Hepsi", { picked = ui.episodes.map { it.url }.toSet() })
+                VfChip("Temizle", { picked = emptySet() })
+            }
+            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                ui.episodes.forEach { e ->
+                    val on = e.url in picked
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (on) Vf.AccentSoft else Color.Transparent)
+                            .clickable(role = Role.Checkbox) { picked = if (on) picked - e.url else picked + e.url }.heightIn(min = 48.dp).padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        androidx.compose.material3.Checkbox(on, null, colors = androidx.compose.material3.CheckboxDefaults.colors(checkedColor = Vf.Accent))
+                        Text("${e.number}. bölüm", fontWeight = FontWeight.SemiBold, color = Vf.Text, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp).width(84.dp))
+                        Text(if (e.number == current) "şu an açık" else e.title, color = Vf.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            VfButton(
+                "Seçilenleri indir (${picked.size})", { vm.downloadEpisodes(ui.episodes.filter { it.url in picked }); onClose() },
+                Modifier.fillMaxWidth(), leading = VfIcons.Download, enabled = picked.isNotEmpty() && ui.batch == null,
+            )
+        }
     }
 }

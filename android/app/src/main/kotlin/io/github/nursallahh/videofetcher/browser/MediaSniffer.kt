@@ -35,6 +35,10 @@ class MediaSniffer(
     private val adBlockEnabled: () -> Boolean,
     /** F4: sayfadaki `<track>` ya da ağdan geçen .vtt/.srt altyazıları. */
     private val onSubtitle: (SubtitleTrack) -> Unit = {},
+    /** Sayfadaki bağlantılar (adres, metin): dizi bölümlerini bulmak için. */
+    private val onLinks: (List<Pair<String, String>>) -> Unit = {},
+    /** Toplu bölüm indirmede: sayfa yüklenince videoyu sessizce oynatmayı dener (akış adresi ancak oynatınca görünür). */
+    private val autoplay: Boolean = false,
 ) {
     @Volatile private var pageUrl: String = ""
     @Volatile private var pageTitle: String = ""
@@ -55,6 +59,9 @@ class MediaSniffer(
 
             override fun onPageFinished(view: WebView, url: String) {
                 view.title?.let { pageTitle = it; onTitle(it) }
+                collectLinks(view)
+                view.postDelayed({ collectLinks(view) }, 2_500) // sonradan yüklenen bölüm listeleri
+                if (autoplay) view.evaluateJavascript(AUTOPLAY_JS, null)
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -105,6 +112,23 @@ class MediaSniffer(
         return out
     }
 
+    private fun collectLinks(view: WebView) {
+        runCatching {
+            view.evaluateJavascript(LINKS_JS) { json ->
+                val list = runCatching {
+                    // evaluateJavascript sonucu JSON dizesi içinde JSON: önce dış tırnak çözülür.
+                    val inner = io.github.nursallahh.videofetcher.core.util.Json.decode(json) as? String ?: return@runCatching emptyList()
+                    (io.github.nursallahh.videofetcher.core.util.Json.decode(inner) as? List<*>).orEmpty().mapNotNull { e ->
+                        val pair = e as? List<*> ?: return@mapNotNull null
+                        val href = pair.getOrNull(0) as? String ?: return@mapNotNull null
+                        if (!href.startsWith("http")) null else href.take(2048) to ((pair.getOrNull(1) as? String) ?: "").take(120)
+                    }
+                }.getOrDefault(emptyList())
+                if (list.isNotEmpty()) onLinks(list)
+            }
+        }
+    }
+
     inner class Bridge {
         @JavascriptInterface
         fun post(json: String?) {
@@ -134,6 +158,8 @@ class MediaSniffer(
     companion object {
         private val ALLOWED = listOf("Referer", "Origin", "User-Agent", "Cookie", "Authorization", "Accept", "Accept-Language")
         private const val MAX_MESSAGE = 3 * 1024 * 1024
+        private const val LINKS_JS = "JSON.stringify(Array.from(document.querySelectorAll('a[href]')).slice(0,1500).map(function(a){return [a.href,(a.textContent||'').trim().slice(0,100)]}))"
+        private const val AUTOPLAY_JS = "(function(){try{document.querySelectorAll('video').forEach(function(v){v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){})});}catch(e){}})()"
     }
 }
 

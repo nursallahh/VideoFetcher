@@ -48,6 +48,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** Geniş ekran (tablet/yatay): sol menü kalıcı, menü düğmeleri gizlenir. */
+val LocalWideLayout = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 /** Tasarımdaki cubic-bezier(.2,.8,.2,1): hızlı başlayıp yumuşak duran geçiş. */
 val VfEase = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 const val VfMotionMs = 240
@@ -134,7 +137,7 @@ fun VfHeader(
     actions: @Composable () -> Unit = {},
 ) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        VfIconButton(navIcon, navLabel, onNav)
+        if (!(navIcon == VfIcons.Menu && LocalWideLayout.current)) VfIconButton(navIcon, navLabel, onNav)
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             subtitle?.let { Text(it, fontSize = 12.sp, color = Vf.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -228,3 +231,28 @@ fun VfChip(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, ico
 /** Hafif çizgili ayırıcı (MaterialTheme.colorScheme.outlineVariant tonunda). */
 @Composable
 fun VfDivider(modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().heightIn(min = 1.dp, max = 1.dp).background(MaterialTheme.colorScheme.outlineVariant))
+
+
+/** Uygulama içi küçük bildirim: bir bölüm bitince "sonraki bölüm indirilsin mi?". */
+@Composable
+fun NextEpisodeBanner(p: NextPrompt, onYes: () -> Unit, onNo: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().shadow(12.dp, RoundedCornerShape(16.dp), ambientColor = Color.Black, spotColor = Color.Black)
+            .clip(RoundedCornerShape(16.dp)).background(Vf.Surface2).border(1.dp, Vf.Line, RoundedCornerShape(16.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(Vf.AccentSoft), contentAlignment = Alignment.Center) {
+                Icon(VfIcons.Download, null, tint = Vf.AccentSoftText, modifier = Modifier.size(16.dp))
+            }
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                Text("Sonraki bölüm indirilsin mi?", fontWeight = FontWeight.SemiBold, color = Vf.Text, fontSize = 14.sp)
+                Text("${p.finishedTitle.take(40)} bitti · sıradaki: ${p.episode.title}", color = Vf.Muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            VfButton("Hayır", onNo, Modifier.weight(1f), kind = BtnKind.Outline, height = 40.dp)
+            VfButton("İndir", onYes, Modifier.weight(1f), leading = VfIcons.Download, height = 40.dp)
+        }
+    }
+}

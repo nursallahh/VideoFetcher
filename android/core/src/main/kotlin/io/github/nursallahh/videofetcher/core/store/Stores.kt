@@ -36,6 +36,10 @@ data class JobRecord(
     /** Kullanıcı duraklattı mı (true) yoksa sistem mi bekletiyor (Wi-Fi bekleniyor) (false). */
     val userPaused: Boolean = false,
     val createdAtMs: Long = System.currentTimeMillis(),
+    /** Zamanlanmış indirme: bu andan önce başlamaz. */
+    val notBeforeMs: Long? = null,
+    /** Videonun bulunduğu sayfa (sonraki bölümü bulmak için). */
+    val pageUrl: String? = null,
 ) {
     val isActive get() = state in ACTIVE
     val isWaiting get() = state == JobState.Queued || (state == JobState.Paused && !userPaused)
@@ -61,14 +65,15 @@ class DownloadQueue(initial: List<JobRecord> = emptyList()) {
 
     fun snapshot(): List<JobRecord> = synchronized(lock) { jobs.toList() }
 
-    fun add(c: MediaCandidate, options: DownloadOptions = DownloadOptions()): EnqueueResult = synchronized(lock) {
+    fun add(c: MediaCandidate, options: DownloadOptions = DownloadOptions(), notBeforeMs: Long? = null, pageUrl: String? = null): EnqueueResult = synchronized(lock) {
         // Art arda basma: aynı akış zaten sırada, iniyor ya da duraklatılmışsa yeniden eklenmez.
         if (jobs.any { (it.isActive || it.state == JobState.Paused) && it.candidate.url == c.url && it.candidate.audioOnly == c.audioOnly && it.options.trim == options.trim }) {
             return EnqueueResult.Duplicate
         }
         val id = Ids.short()
         val label = Labels.quality(c) + " · " + Labels.format(c)
-        jobs += JobRecord(id, c, options, c.title, label, JobState.Queued, message = "Sırada")
+        jobs += JobRecord(id, c, options, c.title, label, JobState.Queued, message = if (notBeforeMs != null) "Zamanlandı" else "Sırada",
+            notBeforeMs = notBeforeMs, pageUrl = pageUrl)
         EnqueueResult.Added(id)
     }
 
@@ -79,15 +84,23 @@ class DownloadQueue(initial: List<JobRecord> = emptyList()) {
         if (i < 0) null else f(jobs[i]).also { jobs[i] = it }
     }
 
-    /** Sıradaki iş: listedeki sıraya göre ilk `Queued`. [allowMetered]=false ise mobil veride bekletilir. */
-    fun next(onUnmeteredNetwork: Boolean, wifiOnly: Boolean): JobRecord? = synchronized(lock) {
-        if (jobs.any { it.state in JobRecord.RUNNING }) return null
+    /**
+     * Sıradaki iş: listedeki sıraya göre zamanı gelmiş ilk `Queued`. Aynı anda en çok [maxConcurrent] iş çalışır.
+     * [wifiOnly] açıkken mobil veride işler "Wi-Fi bekleniyor" durumunda bekletilir.
+     */
+    fun next(onUnmeteredNetwork: Boolean, wifiOnly: Boolean, maxConcurrent: Int = 1, nowMs: Long = System.currentTimeMillis()): JobRecord? = synchronized(lock) {
+        if (jobs.count { it.state in JobRecord.RUNNING } >= maxConcurrent.coerceAtLeast(1)) return null
         if (wifiOnly && !onUnmeteredNetwork) {
             for (i in jobs.indices) if (jobs[i].state == JobState.Queued) jobs[i] = jobs[i].copy(state = JobState.Paused, userPaused = false, message = "Wi-Fi bekleniyor")
             return null
         }
         for (i in jobs.indices) if (jobs[i].state == JobState.Paused && !jobs[i].userPaused) jobs[i] = jobs[i].copy(state = JobState.Queued, message = "Sırada")
-        jobs.firstOrNull { it.state == JobState.Queued }
+        jobs.firstOrNull { it.state == JobState.Queued && (it.notBeforeMs ?: 0L) <= nowMs }
+    }
+
+    /** Zamanı henüz gelmemiş en erken iş (zamanlayıcı bu ana kurulur). */
+    fun nextScheduledAt(nowMs: Long = System.currentTimeMillis()): Long? = synchronized(lock) {
+        jobs.filter { it.state == JobState.Queued }.mapNotNull { it.notBeforeMs }.filter { it > nowMs }.minOrNull()
     }
 
     fun pause(id: String) = update(id) { if (it.state == JobState.Queued || it.state in JobRecord.RUNNING || it.state == JobState.Paused) it.copy(state = JobState.Paused, userPaused = true, message = "Duraklatıldı") else it }
@@ -148,11 +161,18 @@ data class AppSettings(
     val autoRetryOnNetwork: Boolean = true,
     val saveSubtitles: Boolean = true,
     val preferredSubtitleLanguage: String = "tr",
+    /** Aynı anda en çok kaç indirme (1–3). */
+    val maxConcurrent: Int = 2,
+    /** Toplam hız sınırı (KB/s); 0 = sınırsız. */
+    val speedLimitKBps: Int = 0,
+    /** Bir bölüm bitince sonraki bölüm: sor / otomatik indir / kapalı. */
+    val nextEpisode: NextEpisodeMode = NextEpisodeMode.Ask,
 ) {
     fun encode(): String = Json.encode(mapOf(
         "preset" to preset.name, "mobilePreset" to mobilePreset.name, "wifiOnly" to wifiOnly, "fileNameTemplate" to fileNameTemplate,
         "saveTreeUri" to saveTreeUri, "saveTreeLabel" to saveTreeLabel, "adBlock" to adBlock, "autoRetryOnNetwork" to autoRetryOnNetwork,
         "saveSubtitles" to saveSubtitles, "preferredSubtitleLanguage" to preferredSubtitleLanguage,
+        "maxConcurrent" to maxConcurrent, "speedLimitKBps" to speedLimitKBps, "nextEpisode" to nextEpisode.name,
     ))
 
     companion object {
@@ -165,10 +185,15 @@ data class AppSettings(
                 (m["fileNameTemplate"] as? String)?.ifBlank { null } ?: d.fileNameTemplate, m["saveTreeUri"] as? String, m["saveTreeLabel"] as? String,
                 m["adBlock"] as? Boolean ?: d.adBlock, m["autoRetryOnNetwork"] as? Boolean ?: d.autoRetryOnNetwork,
                 m["saveSubtitles"] as? Boolean ?: d.saveSubtitles, (m["preferredSubtitleLanguage"] as? String) ?: d.preferredSubtitleLanguage,
+                ((m["maxConcurrent"] as? Number)?.toInt() ?: d.maxConcurrent).coerceIn(1, 3),
+                ((m["speedLimitKBps"] as? Number)?.toInt() ?: d.speedLimitKBps).coerceAtLeast(0),
+                (m["nextEpisode"] as? String)?.let { n -> NextEpisodeMode.entries.firstOrNull { it.name == n } } ?: d.nextEpisode,
             )
         }
     }
 }
+
+enum class NextEpisodeMode(val label: String) { Ask("Sor"), Auto("Otomatik indir"), Off("Kapalı") }
 
 /** F10: sekmeler, yer imleri ve geçmiş. */
 data class BrowserTab(val id: String, val url: String, val title: String = "")
@@ -279,7 +304,7 @@ internal object Codec {
 
     fun options(o: DownloadOptions) = mapOf(
         "trimS" to o.trim?.startSeconds, "trimE" to o.trim?.endSeconds, "effect" to o.effect.name,
-        "sub" to o.subtitle?.let(::sub), "resumable" to o.resumable,
+        "sub" to o.subtitle?.let(::sub), "resumable" to o.resumable, "burn" to o.burnSubtitles,
     )
 
     fun options(m: Map<*, *>?): DownloadOptions {
@@ -289,6 +314,7 @@ internal object Codec {
             trim = ts?.let { TimeRange(it, (m["trimE"] as? Number)?.toDouble()) },
             effect = (m["effect"] as? String)?.let { n -> VideoEffect.entries.firstOrNull { it.name == n } } ?: VideoEffect.None,
             subtitle = (m["sub"] as? Map<*, *>)?.let(::sub), resumable = m["resumable"] as? Boolean ?: true,
+            burnSubtitles = m["burn"] as? Boolean ?: false,
         )
     }
 
@@ -296,7 +322,7 @@ internal object Codec {
         "id" to j.id, "c" to candidate(j.candidate), "o" to options(j.options), "title" to j.title, "q" to j.qualityLabel,
         "state" to j.state.name, "f" to j.fraction, "dl" to j.downloadedBytes, "tot" to j.totalBytes, "msg" to j.message,
         "err" to j.error, "errKind" to j.errorKind?.name, "warn" to j.warnings, "uri" to j.savedUri, "loc" to j.savedLocation,
-        "mime" to j.mimeType, "paused" to j.userPaused, "t" to j.createdAtMs,
+        "mime" to j.mimeType, "paused" to j.userPaused, "t" to j.createdAtMs, "nb" to j.notBeforeMs, "page" to j.pageUrl,
     )
 
     fun job(m: Map<*, *>): JobRecord = JobRecord(
@@ -306,5 +332,6 @@ internal object Codec {
         message = m["msg"] as? String ?: "", error = m["err"] as? String, errorKind = (m["errKind"] as? String)?.let { ErrorKind.valueOf(it) },
         warnings = (m["warn"] as? List<*>).orEmpty().map { it.toString() }, savedUri = m["uri"] as? String, savedLocation = m["loc"] as? String,
         mimeType = m["mime"] as? String, userPaused = m["paused"] as? Boolean ?: false, createdAtMs = (m["t"] as? Number)?.toLong() ?: 0L,
+        notBeforeMs = (m["nb"] as? Number)?.toLong(), pageUrl = m["page"] as? String,
     )
 }

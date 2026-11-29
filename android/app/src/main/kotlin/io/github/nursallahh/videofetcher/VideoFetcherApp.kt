@@ -1,7 +1,14 @@
 package io.github.nursallahh.videofetcher
 
 import android.app.Application
+import io.github.nursallahh.videofetcher.core.net.RateLimiter
+import io.github.nursallahh.videofetcher.core.net.ThrottledFetcher
 import io.github.nursallahh.videofetcher.core.net.UrlConnectionFetcher
+import io.github.nursallahh.videofetcher.data.VaultRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import io.github.nursallahh.videofetcher.core.pipeline.CandidateResolver
 import io.github.nursallahh.videofetcher.core.pipeline.DownloadPipeline
 import io.github.nursallahh.videofetcher.data.BrowserRepository
@@ -16,8 +23,11 @@ import io.github.nursallahh.videofetcher.media.MediaMuxerRemuxer
 
 /** Masaüstündeki `ServiceCollectionExtensions.AddVideoFetcherCore` karşılığı: elle kurulan tekil nesneler. */
 class AppGraph(app: Application) {
-    val http = UrlConnectionFetcher()
-    val resolver = CandidateResolver(http)
+    /** Ayarlardaki hız sınırı; tüm indirme okumaları bundan geçer. */
+    val limiter = RateLimiter()
+    private val raw = UrlConnectionFetcher()
+    val http = ThrottledFetcher(raw, limiter)
+    val resolver = CandidateResolver(raw)
     val settings = SettingsRepository(app)
     val browser = BrowserRepository(app)
     val network = NetworkMonitor(app).also { it.start() }
@@ -26,6 +36,12 @@ class AppGraph(app: Application) {
     val saver = MediaStoreSaver(app)
     val coordinator = DownloadCoordinator(app, pipeline, saver, settings, network)
     val library = LibraryRepository(app)
+    val vault = VaultRepository(app)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    init {
+        scope.launch { settings.settings.collect { limiter.bytesPerSecond = it.speedLimitKBps * 1024L } }
+    }
 }
 
 class VideoFetcherApp : Application() {

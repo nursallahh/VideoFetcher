@@ -2,10 +2,12 @@ package io.github.nursallahh.videofetcher.ui
 
 import android.net.Uri
 import android.os.Build
+import android.media.MediaMetadataRetriever
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -35,6 +38,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,7 +49,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.nursallahh.videofetcher.core.util.Format
 import io.github.nursallahh.videofetcher.library.LibraryItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
@@ -70,9 +79,7 @@ fun FilesScreen(ui: UiState, vm: MainViewModel, onOpenDrawer: () -> Unit, onOpen
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
-                            Icon(if (item.mimeType.startsWith("audio")) VfIcons.Captions else VfIcons.Play, null, tint = Vf.AccentText, modifier = Modifier.size(18.dp))
-                        }
+                        Thumb(item)
                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
                             Text(item.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Vf.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(
@@ -88,6 +95,7 @@ fun FilesScreen(ui: UiState, vm: MainViewModel, onOpenDrawer: () -> Unit, onOpen
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         VfButton("Oynat", { onOpen(item.uri, item.mimeType) }, Modifier.weight(1f), leading = VfIcons.Play, height = 44.dp)
                         VfButton("Paylaş", { onShare(item.uri, item.mimeType) }, Modifier.weight(1f), kind = BtnKind.Secondary, leading = VfIcons.Share, height = 44.dp)
+                        VfIconButton(VfIcons.Lock, "Kasaya taşı", { vm.moveToVault(item.uri, item.name, item.mimeType) }, bg = Vf.Surface2)
                         VfIconButton(VfIcons.Trash, "Sil", { confirm = item }, bg = Vf.Surface2)
                     }
                 }
@@ -115,6 +123,31 @@ fun FilesScreen(ui: UiState, vm: MainViewModel, onOpenDrawer: () -> Unit, onOpen
             },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Vazgeç", color = Vf.Text) } },
         )
+    }
+}
+
+/** Videonun küçük resmi (API 29+ sistem küçük resmi, öncesinde ilk kareden). Ses için ikon. */
+@Composable
+private fun Thumb(item: LibraryItem) {
+    val ctx = LocalContext.current
+    val bmp by produceState<ImageBitmap?>(null, item.uri) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ctx.contentResolver.loadThumbnail(item.uri, android.util.Size(320, 180), null)
+                else MediaMetadataRetriever().run { try { setDataSource(ctx, item.uri); getFrameAtTime(1_000_000) } finally { release() } }
+            }.getOrNull()?.asImageBitmap()
+        }
+    }
+    Box(Modifier.size(width = 96.dp, height = 56.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
+        val b = bmp
+        if (b != null) Image(b, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+        else Icon(if (item.mimeType.startsWith("audio")) VfIcons.Captions else VfIcons.Play, null, tint = Vf.AccentText, modifier = Modifier.size(18.dp))
+        if (b != null && !item.mimeType.startsWith("audio") && item.durationMs > 0) {
+            Text(
+                Format.duration(item.durationMs / 1000.0), color = Color.White, fontSize = 10.sp,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(3.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 4.dp),
+            )
+        }
     }
 }
 

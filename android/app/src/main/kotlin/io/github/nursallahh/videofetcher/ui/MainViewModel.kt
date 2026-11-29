@@ -15,11 +15,15 @@ import io.github.nursallahh.videofetcher.core.pipeline.ResolveResult
 import io.github.nursallahh.videofetcher.core.store.AppSettings
 import io.github.nursallahh.videofetcher.core.store.EnqueueResult
 import io.github.nursallahh.videofetcher.core.store.JobRecord
+import io.github.nursallahh.videofetcher.core.model.JobState
 import io.github.nursallahh.videofetcher.core.util.Clock
 import io.github.nursallahh.videofetcher.core.util.LinkExtractor
 import io.github.nursallahh.videofetcher.core.util.MediaClassifier
 import io.github.nursallahh.videofetcher.core.util.QualityPreset
 import io.github.nursallahh.videofetcher.library.LibraryItem
+import io.github.nursallahh.videofetcher.data.VaultItem
+import io.github.nursallahh.videofetcher.core.util.Episodes
+import io.github.nursallahh.videofetcher.core.store.NextEpisodeMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,7 +34,7 @@ import java.net.URLEncoder
 
 /** UI A "Kızıl Sahne": sol menü + tam ekran tarayıcı; indirme seçenekleri ve ayarlar tam ekran katman. */
 /** UI A: sol menüdeki bölümler. Tarayıcı (Find) hep bileşimde kalır, diğerleri onun üstüne açılır. */
-enum class Tab { Find, Queue, Files, Bookmarks, History }
+enum class Tab { Find, Queue, Files, Vault, Bookmarks, History }
 enum class Overlay { None, Options, Settings }
 
 /** B2 ekranının taslak seçimleri. */
@@ -40,7 +44,20 @@ data class OptionsDraft(
     val trimEnd: String = "",
     val effect: VideoEffect = VideoEffect.None,
     val subtitleUrl: String? = null,
+    /** Altyazıyı görüntüye yaz (yeniden kodlar). */
+    val burnSubtitles: Boolean = false,
     val error: String? = null,
+)
+
+/** "Sonraki bölüm indirilsin mi?" uygulama içi bildirimi. */
+data class NextPrompt(val finishedTitle: String, val episode: Episodes.Episode)
+
+/** Toplu bölüm indirme durumu. */
+data class BatchState(
+    val total: Int,
+    val done: Int,
+    val current: Episodes.Episode?,
+    val failed: List<String> = emptyList(),
 )
 
 data class UiState(
@@ -62,6 +79,13 @@ data class UiState(
     val message: String? = null,
     val library: List<LibraryItem> = emptyList(),
     val libraryLoading: Boolean = false,
+    /** Sayfadaki aynı dizinin bölümleri (2+ ise "Bölümler" gösterilir). */
+    val episodes: List<Episodes.Episode> = emptyList(),
+    val nextPrompt: NextPrompt? = null,
+    val batch: BatchState? = null,
+    val vaultUnlocked: Boolean = false,
+    val vault: List<VaultItem> = emptyList(),
+    val vaultBusy: Boolean = false,
 ) {
     val all: List<MediaCandidate> get() = primary + other
     val hasResults: Boolean get() = all.isNotEmpty()
@@ -112,13 +136,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 kotlinx.coroutines.delay(1000)
             }
         }
+        viewModelScope.launch { graph.coordinator.finished.collect { onJobFinished(it) } }
         // F10: son açık sekmeyi geri yükle
         browserStore.active()?.let { t -> _ui.update { it.copy(browserUrl = t.url, address = t.url) } }
     }
 
     fun consumeMessage() = _ui.update { it.copy(message = null) }
     fun showMessage(m: String) = _ui.update { it.copy(message = m) }
-    fun selectTab(t: Tab) { _ui.update { it.copy(tab = t, overlay = Overlay.None) }; if (t == Tab.Files) refreshLibrary() }
+    fun selectTab(t: Tab) {
+        _ui.update { it.copy(tab = t, overlay = Overlay.None) }
+        if (t == Tab.Files) refreshLibrary()
+        if (t == Tab.Vault && _ui.value.vaultUnlocked) refreshVault()
+    }
     fun openSettings() = _ui.update { it.copy(overlay = Overlay.Settings) }
     fun closeOverlay() = _ui.update { it.copy(overlay = Overlay.None) }
     fun onAddressChange(v: String) = _ui.update { it.copy(address = v, error = null) }
@@ -211,6 +240,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onBrowserPageChanged(url: String) {
         resetResults()
+        _ui.update { it.copy(episodes = pageLinks[url]?.let { l -> Episodes.fromLinks(url, l) }.orEmpty().takeIf { e -> e.size >= 2 }.orEmpty()) }
         graph.browser.edit { active()?.let { updateTab(it.id, url, null) } }
         _ui.update { it.copy(browserUrl = url, address = url, pageTitle = null) }
     }
@@ -286,15 +316,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val c = _ui.value.draftCandidate
         val sub = c?.subtitles?.firstOrNull { it.url == d.subtitleUrl } ?: _ui.value.subtitles.firstOrNull { it.url == d.subtitleUrl }
-        return DownloadOptions(trim = trim, effect = if (c?.audioOnly == true) VideoEffect.None else d.effect, subtitle = sub)
+        return DownloadOptions(trim = trim, effect = if (c?.audioOnly == true) VideoEffect.None else d.effect, subtitle = sub,
+            burnSubtitles = d.burnSubtitles && sub != null && c?.audioOnly != true)
     }
 
-    fun submitOptions(now: Boolean) {
+    /** [atMs] doluysa indirme o saatte başlar (zamanlama). */
+    fun submitOptions(now: Boolean, atMs: Long? = null) {
         val c = _ui.value.draftCandidate ?: run { showMessage("Bir kalite seçin."); return }
         c.unsupportedReason?.let { showMessage(it); return }
         val o = draftOptions() ?: return
-        when (graph.coordinator.enqueue(c, o, toFront = now)) {
-            is EnqueueResult.Added -> { _ui.update { it.copy(overlay = Overlay.None, tab = Tab.Queue) }; showMessage(if (now) "İndirme başlıyor" else "Sıraya eklendi") }
+        when (graph.coordinator.enqueue(c, o, toFront = now && atMs == null, notBeforeMs = atMs, pageUrl = _ui.value.browserUrl)) {
+            is EnqueueResult.Added -> {
+                _ui.update { it.copy(overlay = Overlay.None, tab = Tab.Queue) }
+                showMessage(when {
+                    atMs != null -> "Zamanlandı: " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(atMs))
+                    now -> "İndirme başlıyor"
+                    else -> "Sıraya eklendi"
+                })
+            }
             EnqueueResult.Duplicate -> showMessage("Bu video zaten sırada ya da iniyor")
         }
     }
@@ -305,7 +344,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         c.unsupportedReason?.let { showMessage(it); return }
         val pref = settings.value.preferredSubtitleLanguage
         val sub = if (settings.value.saveSubtitles) c.subtitles.firstOrNull { it.language.startsWith(pref, true) } else null
-        when (graph.coordinator.enqueue(c, DownloadOptions(subtitle = sub), toFront = true)) {
+        when (graph.coordinator.enqueue(c, DownloadOptions(subtitle = sub), toFront = true, pageUrl = _ui.value.browserUrl)) {
             is EnqueueResult.Added -> showMessage("İndirme başladı · İndirmeler'den takip edebilirsiniz")
             EnqueueResult.Duplicate -> showMessage("Bu video zaten sırada ya da iniyor")
         }
@@ -320,11 +359,154 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         var added = 0
         chosen.forEach { c ->
             val sub = if (settings.value.saveSubtitles) c.subtitles.firstOrNull { it.language.startsWith(pref, true) } else null
-            if (graph.coordinator.enqueue(c, DownloadOptions(subtitle = sub)) is EnqueueResult.Added) added++
+            if (graph.coordinator.enqueue(c, DownloadOptions(subtitle = sub), pageUrl = s.browserUrl) is EnqueueResult.Added) added++
         }
         _ui.update { it.copy(selectedIds = emptySet()) }
         showMessage(if (added == 0) "Seçilenler zaten sırada" else "$added indirme sıraya eklendi")
     }
+
+    // ---- Dizi bölümleri: toplu indirme ve "sonraki bölüm" ----
+
+    /** Sayfa adresi → sayfadaki bağlantılar (son 30 sayfa). */
+    private val pageLinks = object : LinkedHashMap<String, List<Pair<String, String>>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Pair<String, String>>>?) = size > 30
+    }
+
+    fun onPageLinks(links: List<Pair<String, String>>) {
+        val url = _ui.value.browserUrl ?: return
+        synchronized(pageLinks) { pageLinks[url] = links }
+        val eps = Episodes.fromLinks(url, links)
+        _ui.update { it.copy(episodes = if (eps.size >= 2) eps else emptyList()) }
+    }
+
+    private val batchBook = CandidateBook()
+    private var batchJob: Job? = null
+    /** Gizli tarayıcının yükleyeceği bölüm sayfası (null: boşta). */
+    private val _batchUrl = MutableStateFlow<String?>(null)
+    val batchUrl: StateFlow<String?> = _batchUrl.asStateFlow()
+
+    /**
+     * Seçilen bölümleri sırayla görünmez bir tarayıcıda açar, videoyu sessizce oynatmayı dener, bulunan akıştan
+     * ön ayara uyan kaliteyi sıraya ekler. Video bulunamayan bölüm (ör. oynatmak için tıklama isteyen site) listelenir.
+     */
+    fun downloadEpisodes(list: List<Episodes.Episode>) {
+        if (list.isEmpty()) return
+        batchJob?.cancel()
+        _ui.update { it.copy(batch = BatchState(list.size, 0, null)) }
+        batchJob = viewModelScope.launch {
+            val failed = mutableListOf<String>()
+            list.forEachIndexed { i, ep ->
+                _ui.update { it.copy(batch = BatchState(list.size, i, ep, failed.toList())) }
+                batchBook.clear()
+                _batchUrl.value = ep.url
+                var waited = 0
+                while (waited < 25_000 && batchBook.primary.none { it.unsupportedReason == null }) { kotlinx.coroutines.delay(500); waited += 500 }
+                if (batchBook.primary.isNotEmpty()) kotlinx.coroutines.delay(2_500) // diğer kaliteler de gelsin
+                val s = settings.value
+                val preset = if (s.preset == QualityPreset.Ask) QualityPreset.Best else s.preset
+                val pick = QualityPreset.pick(batchBook.primary.toList(), preset) ?: batchBook.primary.firstOrNull { it.unsupportedReason == null && !it.audioOnly }
+                if (pick == null) failed += ep.title
+                else {
+                    val sub = if (s.saveSubtitles) pick.subtitles.firstOrNull { it.language.startsWith(s.preferredSubtitleLanguage, true) } else null
+                    graph.coordinator.enqueue(pick.copy(title = pick.title.ifBlank { ep.title }), DownloadOptions(subtitle = sub), pageUrl = ep.url)
+                }
+            }
+            _batchUrl.value = null
+            _ui.update { it.copy(batch = null) }
+            val ok = list.size - failed.size
+            showMessage(if (failed.isEmpty()) "$ok bölüm sıraya eklendi" else "$ok bölüm eklendi · bulunamayan: ${failed.joinToString(", ").take(80)} (sayfayı açıp oynatın)")
+        }
+    }
+
+    fun cancelBatch() { batchJob?.cancel(); _batchUrl.value = null; _ui.update { it.copy(batch = null) } }
+
+    fun onBatchCandidate(raw: MediaCandidate) {
+        viewModelScope.launch {
+            runCatching {
+                when (val r = graph.resolver.resolve(raw)) {
+                    is ResolveResult.Streams -> r.candidates.forEach { batchBook.add(it) }
+                    else -> Unit
+                }
+            }.onFailure { batchBook.add(raw.copy(relevanceScore = 30)) }
+        }
+    }
+
+    fun onBatchSubtitle(t: SubtitleTrack) { batchBook.attachSubtitle(t) }
+
+    private val prefs = app.getSharedPreferences("vf_ui", android.content.Context.MODE_PRIVATE)
+
+    private fun onJobFinished(j: JobRecord) {
+        val page = j.pageUrl ?: return
+        if (prefs.getStringSet("prompted", emptySet())!!.contains(j.id)) return
+        prefs.edit().putStringSet("prompted", (prefs.getStringSet("prompted", emptySet())!! + j.id).toList().takeLast(200).toSet()).apply()
+        val mode = settings.value.nextEpisode
+        if (mode == NextEpisodeMode.Off) return
+        if (!graph.network.state.value.connected) return // internet yoksa sorma
+        val links = synchronized(pageLinks) { pageLinks[page] }.orEmpty()
+        val next = Episodes.next(page, links) ?: return
+        if (jobs.value.any { it.pageUrl == next.url && it.state != JobState.Cancelled }) return
+        if (mode == NextEpisodeMode.Auto) {
+            downloadEpisodes(listOf(next))
+            showMessage("${j.title} bitti · ${next.title} sıraya alınıyor")
+        } else {
+            _ui.update { it.copy(nextPrompt = NextPrompt(j.title, next)) }
+        }
+    }
+
+    fun acceptNextPrompt() { val p = _ui.value.nextPrompt ?: return; _ui.update { it.copy(nextPrompt = null) }; downloadEpisodes(listOf(p.episode)) }
+    fun dismissNextPrompt() = _ui.update { it.copy(nextPrompt = null) }
+
+    // ---- Kasa ----
+
+    fun onVaultUnlocked() { _ui.update { it.copy(vaultUnlocked = true) }; refreshVault() }
+    fun lockVault(clearFiles: Boolean = true) { if (clearFiles) graph.vault.clearOpened(); _ui.update { it.copy(vaultUnlocked = false, vault = emptyList()) } }
+    fun clearVaultCache() = graph.vault.clearOpened()
+
+    fun refreshVault() {
+        viewModelScope.launch {
+            _ui.update { it.copy(vaultBusy = true) }
+            val items = runCatching { graph.vault.list() }.getOrDefault(emptyList())
+            _ui.update { it.copy(vault = items, vaultBusy = false) }
+        }
+    }
+
+    /** Dosyayı şifreleyip kasaya taşır; [deleteOriginal] çağıranın izin akışını yönetir (false: kopya kalır). */
+    fun moveToVault(uri: android.net.Uri, name: String, mime: String, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            _ui.update { it.copy(vaultBusy = true) }
+            val ok = runCatching { graph.vault.add(uri, name, mime) }.isSuccess
+            val removed = ok && runCatching { getApplication<Application>().contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
+            _ui.update { it.copy(vaultBusy = false) }
+            showMessage(when {
+                !ok -> "Kasaya eklenemedi."
+                removed -> "Kasaya taşındı"
+                else -> "Kasaya eklendi · asıl dosya silinemedi, Dosyalarım'dan silebilirsiniz"
+            })
+            if (ok) { refreshLibrary(); if (_ui.value.vaultUnlocked) refreshVault() }
+            onDone(ok)
+        }
+    }
+
+    fun openVaultItem(item: VaultItem, open: (android.net.Uri, String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { graph.vault.openForViewing(item) }.onSuccess { open(it, item.mimeType) }.onFailure { showMessage("Dosya açılamadı.") }
+        }
+    }
+
+    fun exportVaultItem(item: VaultItem) {
+        viewModelScope.launch {
+            runCatching {
+                val tmp = java.io.File(getApplication<Application>().cacheDir, "vault_export_${item.id}")
+                graph.vault.decryptTo(item, tmp)
+                val saved = graph.saver.save(tmp, item.name, item.mimeType, settings.value.saveTreeUri)
+                tmp.delete(); graph.vault.delete(item)
+                saved.location
+            }.onSuccess { showMessage("Kasadan çıkarıldı: $it"); refreshVault(); refreshLibrary() }
+                .onFailure { showMessage("Kasadan çıkarılamadı.") }
+        }
+    }
+
+    fun deleteVaultItem(item: VaultItem) { viewModelScope.launch { graph.vault.delete(item); refreshVault() } }
 
     // ---- B3 sıra ----
 

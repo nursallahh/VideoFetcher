@@ -117,6 +117,10 @@ fun DownloadOptionsScreen(ui: UiState, settings: AppSettings, vm: MainViewModel,
                         }
                     }
                 }
+                if (d.subtitleUrl != null && c?.audioOnly != true) {
+                    VfChip(if (d.burnSubtitles) "Videoya yazılacak" else "Ayrı .srt", { vm.editDraft { it.copy(burnSubtitles = !it.burnSubtitles) } },
+                        icon = VfIcons.Captions, active = d.burnSubtitles)
+                }
                 if (c?.audioOnly != true) {
                     var open by remember { mutableStateOf(false) }
                     Box {
@@ -131,6 +135,7 @@ fun DownloadOptionsScreen(ui: UiState, settings: AppSettings, vm: MainViewModel,
                 }
                 VfChip(settings.saveTreeLabel ?: if (c?.audioOnly == true) "Müzik" else "Filmler", onPickTree, icon = VfIcons.Folder)
             }
+            if (d.burnSubtitles && d.subtitleUrl != null) Text("Altyazı görüntünün içine yazılır; her oynatıcıda görünür ama kapatılamaz. Video yeniden kodlanır.", fontSize = 12.sp, color = Vf.Muted)
             if (d.effect != VideoEffect.None) Text("Yeniden kodlama indirmeden sonra yapılır; videonun süresi kadar ya da daha uzun sürebilir ve pil tüketir.", fontSize = 12.sp, color = Vf.Warn)
             d.error?.let { Text(it, color = Vf.Error, fontSize = 14.sp) }
 
@@ -149,7 +154,10 @@ fun DownloadOptionsScreen(ui: UiState, settings: AppSettings, vm: MainViewModel,
                 }
             }
         }
+        var scheduling by remember { mutableStateOf(false) }
+        if (scheduling) ScheduleDialog(onDismiss = { scheduling = false }) { at -> scheduling = false; vm.submitOptions(now = false, atMs = at) }
         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            VfIconButton(VfIcons.History, "Zamanla", { scheduling = true }, bg = Vf.Surface2, enabled = c != null, size = 52.dp)
             VfButton("Sıraya ekle", { vm.submitOptions(now = false) }, Modifier.weight(1f), kind = BtnKind.Outline, enabled = c != null)
             VfButton(
                 "İndir" + (c?.sizeBytes?.let { " · " + Format.bytes(it) } ?: ""), { vm.submitOptions(now = true) },
@@ -240,4 +248,35 @@ private fun OtherVideoRow(c: MediaCandidate, label: String, selected: Boolean, o
         )
         Text(Format.duration(c.durationSeconds).ifBlank { c.sizeBytes?.let(Format::bytes) ?: "" }, fontSize = 12.sp, color = Vf.Muted)
     }
+}
+
+
+/** Zamanlama: hızlı seçenekler ya da saat seçici. Seçilen saat geçmişte kalıyorsa ertesi gün. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ScheduleDialog(onDismiss: () -> Unit, onPick: (Long) -> Unit) {
+    val now = java.util.Calendar.getInstance()
+    val state = androidx.compose.material3.rememberTimePickerState(initialHour = 2, initialMinute = 0, is24Hour = true)
+    fun at(h: Int, m: Int): Long = java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.HOUR_OF_DAY, h); set(java.util.Calendar.MINUTE, m); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+        if (timeInMillis <= now.timeInMillis) add(java.util.Calendar.DAY_OF_YEAR, 1)
+    }.timeInMillis
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Vf.Surface2,
+        title = { Text("Ne zaman indirilsin?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    VfChip("30 dk sonra", { onPick(System.currentTimeMillis() + 30 * 60_000L) })
+                    VfChip("1 saat sonra", { onPick(System.currentTimeMillis() + 60 * 60_000L) })
+                    VfChip("Gece 02:00", { onPick(at(2, 0)) })
+                }
+                androidx.compose.material3.TimeInput(state)
+                Text("Uygulama kapalı olsa da o saatte, internet varsa başlar.", fontSize = 12.sp, color = Vf.Muted)
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { onPick(at(state.hour, state.minute)) }) { Text("Zamanla", color = Vf.AccentText) } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Vazgeç", color = Vf.Text) } },
+    )
 }

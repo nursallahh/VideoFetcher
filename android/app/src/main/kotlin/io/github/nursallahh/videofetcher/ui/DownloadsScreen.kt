@@ -255,6 +255,7 @@ private fun JobCard(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 VfButton("Oynat", { onOpen(saved, j.mimeType) }, Modifier.weight(1f), leading = VfIcons.Play, height = 44.dp)
                 VfButton("Paylaş", { onShare(saved, j.mimeType) }, Modifier.weight(1f), kind = BtnKind.Secondary, leading = VfIcons.Share, height = 44.dp)
+                VfIconButton(VfIcons.Lock, "Kasaya taşı", { vm.moveToVault(android.net.Uri.parse(saved), j.title + "." + (j.mimeType?.substringAfter('/') ?: "mp4"), j.mimeType ?: "video/mp4") }, bg = Vf.Surface2)
             }
         }
     }

@@ -228,8 +228,10 @@ object Fixtures {
 /** Test VideoProcessor'ı: Android'deki Media3 Transformer'ın yerine ffmpeg filtreleri. */
 class FfmpegProcessor : io.github.nursallahh.videofetcher.core.pipeline.VideoProcessor {
     var calls = 0
-    override fun process(input: File, output: File, effect: io.github.nursallahh.videofetcher.core.model.VideoEffect, progress: (Double) -> Unit) {
-        calls++
+    var lastCues: List<io.github.nursallahh.videofetcher.core.util.Subtitles.Cue>? = null
+    override fun process(input: File, output: File, effect: io.github.nursallahh.videofetcher.core.model.VideoEffect, progress: (Double) -> Unit,
+                         burnIn: List<io.github.nursallahh.videofetcher.core.util.Subtitles.Cue>?) {
+        calls++; lastCues = burnIn
         val vf = if (effect == io.github.nursallahh.videofetcher.core.model.VideoEffect.Cinema) "eq=contrast=1.08:saturation=1.15,unsharp=5:5:0.6" else "format=yuv420p"
         Ffmpeg.run("-i", input.path, "-vf", vf, "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "copy", "-f", "mp4", output.path)
         progress(1.0)

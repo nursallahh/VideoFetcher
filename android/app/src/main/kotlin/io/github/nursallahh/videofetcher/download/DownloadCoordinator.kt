@@ -25,7 +25,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -39,7 +42,9 @@ import java.io.File
  *   Duraklatılan ya da ağ hatasıyla düşen iş, tamamlanan parçaları koruyarak kaldığı yerden devam eder.
  * - F3: ağ geri gelince ağ/zaman aşımı hatalı işler kendiliğinden yeniden sıraya girer.
  * - "Yalnızca Wi-Fi": ölçülen ağda (mobil veri) işler "Wi-Fi bekleniyor" durumunda bekler.
- * - Aynı anda tek iş (mobilde bant ve pil için); sıra kullanıcı tarafından yeniden düzenlenebilir.
+ * - Aynı anda en çok `AppSettings.maxConcurrent` iş (1–3); sıra kullanıcı tarafından yeniden düzenlenebilir.
+ * - Zamanlanmış işler (`notBeforeMs`) zamanı gelince başlar; uygulama kapalıysa WorkManager ([ResumeWorker]) uyandırır.
+ * - Uygulama arka plandayken ön plan servisi başlatılamazsa (Android 12+) iş WorkManager üzerinden sürer.
  */
 class DownloadCoordinator(
     private val context: Context,
@@ -58,6 +63,13 @@ class DownloadCoordinator(
     private val running = mutableMapOf<String, Job>()
     private val pausing = mutableSetOf<String>()
     @Volatile private var lastPersist = 0L
+    /** WorkManager işçisi süreci ayakta tutarken ön plan servisi şartı aranmaz. */
+    @Volatile private var workerActive = false
+    private var timer: Job? = null
+    private var timerAt: Long? = null
+    private val _finished = MutableSharedFlow<JobRecord>(extraBufferCapacity = 8)
+    /** Biten işler (sonraki bölüm sorusu için). */
+    val finished: SharedFlow<JobRecord> = _finished.asSharedFlow()
 
     init {
         queue.restoreAfterRestart()
@@ -75,8 +87,11 @@ class DownloadCoordinator(
 
     // ---------- Kullanıcı eylemleri ----------
 
-    fun enqueue(candidate: MediaCandidate, options: DownloadOptions = DownloadOptions(), toFront: Boolean = false): EnqueueResult {
-        val r = queue.add(candidate, options)
+    fun enqueue(
+        candidate: MediaCandidate, options: DownloadOptions = DownloadOptions(), toFront: Boolean = false,
+        notBeforeMs: Long? = null, pageUrl: String? = null,
+    ): EnqueueResult {
+        val r = queue.add(candidate, options, notBeforeMs, pageUrl)
         if (r is EnqueueResult.Added && toFront) {
             // "Şimdi indir": sıranın başına (çalışan işin hemen arkasına) taşı.
             while (true) {
@@ -144,15 +159,60 @@ class DownloadCoordinator(
 
     private fun schedule() {
         val st = network.state.value
-        val next = queue.next(onUnmeteredNetwork = st.unmetered, wifiOnly = settings.settings.value.wifiOnly) ?: run { publish(true); return }
-        if (!st.connected) { queue.update(next.id) { it.copy(message = "Bağlantı bekleniyor") }; publish(true); return }
-        if (!ensureService()) { queue.update(next.id) { it.copy(message = "Uygulama açılınca başlayacak") }; publish(true); return }
-        queue.update(next.id) { it.copy(state = JobState.Preparing, message = "Hazırlanıyor", error = null, errorKind = null) }
+        val s = settings.settings.value
+        while (true) {
+            val next = queue.next(onUnmeteredNetwork = st.unmetered, wifiOnly = s.wifiOnly, maxConcurrent = s.maxConcurrent) ?: break
+            if (!st.connected) {
+                queue.update(next.id) { it.copy(message = "Bağlantı bekleniyor") }
+                ResumeWorker.whenOnline(context)
+                break
+            }
+            if (!ensureService()) {
+                queue.update(next.id) { it.copy(message = "Arka planda sürecek (ağ uygun olunca)") }
+                ResumeWorker.whenOnline(context)
+                break
+            }
+            queue.update(next.id) { it.copy(state = JobState.Preparing, message = "Hazırlanıyor", error = null, errorKind = null) }
+            val worker = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) { execute(next.id) }
+            synchronized(this) { running[next.id] = worker }
+            worker.invokeOnCompletion { synchronized(this) { running.remove(next.id) }; kick() }
+            worker.start()
+        }
+        armTimer()
         publish(true)
-        val worker = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) { execute(next.id) }
-        synchronized(this) { running[next.id] = worker }
-        worker.invokeOnCompletion { synchronized(this) { running.remove(next.id) }; kick() }
-        worker.start()
+    }
+
+    /** En erken zamanlanmış iş için: uygulama açıkken coroutine, kapalıyken WorkManager. */
+    private fun armTimer() {
+        val at = queue.nextScheduledAt()
+        if (at == timerAt) return
+        timerAt = at
+        timer?.cancel()
+        if (at == null) { ResumeWorker.cancelScheduled(context); return }
+        timer = scope.launch { kotlinx.coroutines.delay((at - System.currentTimeMillis()).coerceAtLeast(0)); timerAt = null; kick() }
+        ResumeWorker.scheduleAt(context, at)
+    }
+
+    /**
+     * WorkManager işçisinden çağrılır: süreç işçi sayesinde ayaktayken sıradaki işleri yürütür ve
+     * sıra boşalana ya da [maxMs] dolana kadar bekler. true: iş kalmadı.
+     */
+    suspend fun drainFromWorker(maxMs: Long): Boolean {
+        workerActive = true
+        try {
+            if (settings.settings.value.autoRetryOnNetwork) queue.requeueNetworkFailures()
+            kick()
+            val end = System.currentTimeMillis() + maxMs
+            while (System.currentTimeMillis() < end) {
+                kotlinx.coroutines.delay(2_000)
+                val now = System.currentTimeMillis()
+                val busy = queue.snapshot().any { it.state in JobRecord.RUNNING || (it.state == JobState.Queued && (it.notBeforeMs ?: 0L) <= now) }
+                if (!busy) return true
+            }
+            return false
+        } finally {
+            workerActive = false
+        }
     }
 
     private suspend fun execute(id: String) {
@@ -185,6 +245,7 @@ class DownloadCoordinator(
                     savedUri = saved.uri.toString(), savedLocation = saved.location, mimeType = result.mimeType, totalBytes = result.file.length())
             }
             workDir.deleteRecursively()
+            queue.get(id)?.let { _finished.tryEmit(it) }
         } catch (e: CancellationException) {
             val pause = synchronized(this) { pausing.remove(id) }
             if (pause) {
@@ -196,6 +257,7 @@ class DownloadCoordinator(
         } catch (e: DownloadException) {
             Log.w(TAG, "İş $id başarısız: ${e.kind} ${Urls.redact(job.candidate.url)}")
             queue.update(id) { it.copy(state = JobState.Failed, error = e.message, errorKind = e.kind, message = "Hata") }
+            if (e.kind in setOf(ErrorKind.Network, ErrorKind.Timeout) && settings.settings.value.autoRetryOnNetwork) ResumeWorker.whenOnline(context)
             if (!job.options.resumable || e.kind !in setOf(ErrorKind.Network, ErrorKind.Timeout, ErrorKind.Http)) workDir.deleteRecursively()
         } catch (e: Throwable) {
             Log.w(TAG, "İş $id beklenmeyen hata: ${e.javaClass.simpleName}")
@@ -206,7 +268,7 @@ class DownloadCoordinator(
     }
 
     /** true: ön plan servisi çalışıyor ya da başlatıldı. Android 12+ arka plandan başlatma kısıtında false. */
-    private fun ensureService(): Boolean = try {
+    private fun ensureService(): Boolean = if (workerActive) true else try {
         ContextCompat.startForegroundService(context, DownloadService.intent(context)); true
     } catch (e: Exception) {
         val fgsDenied = Build.VERSION.SDK_INT >= 31 && e.javaClass.simpleName == "ForegroundServiceStartNotAllowedException"

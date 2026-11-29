@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.nursallahh.videofetcher"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0-android"
+        versionCode = 4
+        versionName = "0.4.0-android"
     }
 
     // F11: "lite" (varsayılan, MIT, Play uyumlu) yt-dlp içermez. "full" youtubedl-android (GPL-3.0) ekler;
@@ -64,6 +64,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.service)
     implementation(libs.androidx.webkit)
+    implementation(libs.androidx.work.runtime)
+    implementation(libs.androidx.biometric)
     implementation(libs.media3.transformer)
     implementation(libs.media3.effect)
     implementation(libs.media3.common)

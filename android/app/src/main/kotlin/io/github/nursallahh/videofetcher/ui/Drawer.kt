@@ -55,6 +55,7 @@ fun DrawerContent(
     onNewTab: () -> Unit,
     onSettings: () -> Unit,
     onClose: () -> Unit,
+    showClose: Boolean = true,
 ) {
     Column(
         Modifier.fillMaxHeight().width(304.dp)
@@ -69,7 +70,7 @@ fun DrawerContent(
                 Text("VideoFetcher", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Vf.Text)
                 Text("sürüm ${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = Vf.Muted)
             }
-            VfIconButton(VfIcons.Back, "Menüyü kapat", onClose, bg = Color.Transparent, tint = Vf.Muted)
+            if (showClose) VfIconButton(VfIcons.Back, "Menüyü kapat", onClose, bg = Color.Transparent, tint = Vf.Muted)
         }
 
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -77,6 +78,7 @@ fun DrawerContent(
                 DrawerItem(VfIcons.Globe, "Tarayıcı", current == Tab.Find) { onSelect(Tab.Find) }
                 DrawerItem(VfIcons.Download, "İndirmeler", current == Tab.Queue, badge = activeDownloads.takeIf { it > 0 }) { onSelect(Tab.Queue) }
                 DrawerItem(VfIcons.Folder, "Dosyalarım", current == Tab.Files) { onSelect(Tab.Files) }
+                DrawerItem(VfIcons.Lock, "Kasa", current == Tab.Vault) { onSelect(Tab.Vault) }
                 DrawerItem(VfIcons.Bookmark, "Yer imleri", current == Tab.Bookmarks) { onSelect(Tab.Bookmarks) }
                 DrawerItem(VfIcons.History, "Geçmiş", current == Tab.History) { onSelect(Tab.History) }
             }

@@ -21,6 +21,7 @@ import io.github.nursallahh.videofetcher.core.net.HttpFetcher
 import io.github.nursallahh.videofetcher.core.net.fetchText
 import io.github.nursallahh.videofetcher.core.util.MediaClassifier
 import io.github.nursallahh.videofetcher.core.util.SubtitleFetcher
+import io.github.nursallahh.videofetcher.core.util.Subtitles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -36,7 +37,8 @@ interface Remuxer {
 
 /** F12: yeniden kodlama gerektiren efektler (Android'de Media3 Transformer). */
 interface VideoProcessor {
-    fun process(input: File, output: File, effect: VideoEffect, progress: (Double) -> Unit)
+    /** [burnIn] doluysa altyazılar görüntüye yakılır (efekt None olsa da yeniden kodlanır). */
+    fun process(input: File, output: File, effect: VideoEffect, progress: (Double) -> Unit, burnIn: List<Subtitles.Cue>? = null)
 }
 
 data class RemuxReport(val hasVideo: Boolean, val hasAudio: Boolean, val videoMime: String? = null, val audioMime: String? = null)
@@ -73,12 +75,13 @@ class DownloadPipeline(
         options: DownloadOptions = DownloadOptions(resumable = false),
     ): PipelineResult = withContext(Dispatchers.IO) {
         candidate.unsupportedReason?.let { throw DownloadException(ErrorKind.Unsupported, it) }
-        if (options.effect != VideoEffect.None && processor == null) {
-            throw DownloadException(ErrorKind.Unsupported, "Bu cihazda görüntü efekti (${options.effect}) uygulanamıyor.")
+        val burn = options.burnSubtitles && options.subtitle != null && !candidate.audioOnly
+        if ((options.effect != VideoEffect.None || burn) && processor == null) {
+            throw DownloadException(ErrorKind.Unsupported, "Bu cihazda görüntü işleme (efekt / altyazı yakma) yapılamıyor.")
         }
         workDir.mkdirs()
         val progress = MonotonicProgress(listener)
-        val effectShare = if (options.effect != VideoEffect.None && !candidate.audioOnly) 0.3 else 0.0
+        val effectShare = if ((options.effect != VideoEffect.None || burn) && !candidate.audioOnly) 0.3 else 0.0
         try {
             progress.scale(0.0, 1.0 - effectShare)
             var result = when (candidate.protocol) {
@@ -86,16 +89,20 @@ class DownloadPipeline(
                 StreamProtocol.Hls -> hlsJob(candidate, workDir, progress, options)
                 StreamProtocol.Dash -> dashJob(candidate, workDir, progress, options)
             }
-            if (effectShare > 0) result = applyEffect(result, workDir, progress, options.effect, 1.0 - effectShare)
+            var cues: List<Subtitles.Cue>? = null
             options.subtitle?.let { sub ->
                 try {
                     val srt = File(workDir, "subtitle.srt")
                     subtitles.downloadAsSrt(sub, candidate.headers, srt, options.trim)
                     result = result.copy(subtitleFile = srt, subtitleLanguage = sub.language)
+                    if (burn) cues = Subtitles.parse(srt.readText()).takeIf { it.isNotEmpty() }
                 } catch (e: CancellationException) { throw e
                 } catch (e: Exception) {
                     result = result.copy(warnings = result.warnings + "Altyazı indirilemedi (${e.message ?: e.javaClass.simpleName}); video altyazısız kaydedildi.")
                 }
+            }
+            if (effectShare > 0 && (options.effect != VideoEffect.None || cues != null)) {
+                result = applyEffect(result, workDir, progress, options.effect, 1.0 - effectShare, cues)
             }
             result
         } catch (e: Throwable) {
@@ -106,13 +113,17 @@ class DownloadPipeline(
         }
     }
 
-    private fun applyEffect(r: PipelineResult, dir: File, p: MonotonicProgress, effect: VideoEffect, from: Double): PipelineResult {
+    private fun applyEffect(r: PipelineResult, dir: File, p: MonotonicProgress, effect: VideoEffect, from: Double, cues: List<Subtitles.Cue>?): PipelineResult {
         if (r.mimeType != "video/mp4") throw DownloadException(ErrorKind.Unsupported, "Görüntü efekti yalnızca MP4 çıktıya uygulanabilir.")
         p.scale(from, 1.0)
-        p.emit(DownloadProgress(JobState.Merging, 0.0, message = if (effect == VideoEffect.HdrToSdr) "HDR → SDR dönüştürülüyor" else "Sinema iyileştirmesi uygulanıyor"))
+        p.emit(DownloadProgress(JobState.Merging, 0.0, message = when {
+            effect == VideoEffect.HdrToSdr -> "HDR → SDR dönüştürülüyor"
+            effect == VideoEffect.Cinema -> "Sinema iyileştirmesi uygulanıyor"
+            else -> "Altyazı videoya yazılıyor"
+        }))
         val out = File(dir, "output_fx.mp4")
         try {
-            processor!!.process(r.file, out, effect) { f -> p.emit(DownloadProgress(JobState.Merging, f, message = "Görüntü işleniyor")) }
+            processor!!.process(r.file, out, effect, { f -> p.emit(DownloadProgress(JobState.Merging, f, message = "Görüntü işleniyor")) }, cues)
         } catch (e: CancellationException) { out.delete(); throw e
         } catch (e: DownloadException) { out.delete(); throw e
         } catch (e: Exception) {

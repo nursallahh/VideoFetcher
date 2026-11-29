@@ -7,7 +7,9 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -21,21 +23,28 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.PermanentNavigationDrawer
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +53,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,6 +67,10 @@ import io.github.nursallahh.videofetcher.ui.MainViewModel
 import io.github.nursallahh.videofetcher.ui.Overlay
 import io.github.nursallahh.videofetcher.ui.PagesScreen
 import io.github.nursallahh.videofetcher.ui.SettingsScreen
+import io.github.nursallahh.videofetcher.ui.VaultScreen
+import io.github.nursallahh.videofetcher.ui.NextPrompt
+import io.github.nursallahh.videofetcher.ui.NextEpisodeBanner
+import io.github.nursallahh.videofetcher.ui.LocalWideLayout
 import io.github.nursallahh.videofetcher.ui.Tab
 import io.github.nursallahh.videofetcher.ui.Vf
 import io.github.nursallahh.videofetcher.ui.VfEase
@@ -64,7 +78,7 @@ import io.github.nursallahh.videofetcher.ui.VideoFetcherTheme
 import kotlinx.coroutines.launch
 
 /** UI A "Kızıl Sahne": sol menü (A2), tam ekran tarayıcı (A1), indirme seçimi (A3), yönetim paneli (A4). */
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val vm: MainViewModel by viewModels()
 
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* reddedilse de indirme sürer */ }
@@ -117,27 +131,26 @@ class MainActivity : ComponentActivity() {
                 // Kapanış animasyonu sürerken son gösterilen bölüm/katman çizilmeye devam etsin (yanlış ekran yanıp sönmesin).
                 val lastSection = remember { mutableStateOf(Tab.Queue) }
                 if (ui.tab != Tab.Find) lastSection.value = ui.tab
+                val lastPrompt = remember { mutableStateOf<NextPrompt?>(null) }
+                if (ui.nextPrompt != null) lastPrompt.value = ui.nextPrompt
                 val lastOverlay = remember { mutableStateOf(Overlay.Options) }
                 if (ui.overlay != Overlay.None) lastOverlay.value = ui.overlay
 
-                ModalNavigationDrawer(
-                    drawerState = drawer,
-                    // Kaydırma ile açılma kapalı: sayfada kaydırırken menü yanlışlıkla açılıyordu. Açıkken kaydırarak kapanır.
-                    gesturesEnabled = drawer.isOpen,
-                    scrimColor = Color.Black.copy(alpha = 0.62f),
-                    drawerContent = {
-                        DrawerContent(
-                            current = ui.tab, activeDownloads = activeCount, tabs = tabs, activeTabId = activeTabId,
-                            freeBytes = storage?.first, totalBytes = storage?.second,
-                            onSelect = { t -> vm.selectTab(t); scope.launch { drawer.close() } },
-                            onSwitchTab = { id -> vm.switchTab(id); vm.selectTab(Tab.Find); scope.launch { drawer.close() } },
-                            onCloseTab = vm::closeTab,
-                            onNewTab = { vm.newTab(); vm.selectTab(Tab.Find); scope.launch { drawer.close() } },
-                            onSettings = { vm.openSettings(); scope.launch { drawer.close() } },
-                            onClose = { scope.launch { drawer.close() } },
-                        )
-                    },
-                ) {
+                val wide = LocalConfiguration.current.screenWidthDp >= 840
+                val drawerContent: @Composable () -> Unit = {
+                    DrawerContent(
+                        current = ui.tab, activeDownloads = activeCount, tabs = tabs, activeTabId = activeTabId,
+                        freeBytes = storage?.first, totalBytes = storage?.second,
+                        onSelect = { t -> vm.selectTab(t); scope.launch { drawer.close() } },
+                        onSwitchTab = { id -> vm.switchTab(id); vm.selectTab(Tab.Find); scope.launch { drawer.close() } },
+                        onCloseTab = vm::closeTab,
+                        onNewTab = { vm.newTab(); vm.selectTab(Tab.Find); scope.launch { drawer.close() } },
+                        onSettings = { vm.openSettings(); scope.launch { drawer.close() } },
+                        onClose = { scope.launch { drawer.close() } },
+                        showClose = !wide,
+                    )
+                }
+                val body: @Composable () -> Unit = {
                     Box(Modifier.fillMaxSize().background(Vf.Bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
                         // Tarayıcı hep bileşimde kalır: menüden başka bölüme geçip dönünce sayfa yeniden yüklenmez.
                         BrowserScreen(
@@ -161,6 +174,7 @@ class MainActivity : ComponentActivity() {
                                         onOpen = { u, m -> openFile(Uri.parse(u), m) }, onShare = { u, m -> shareFile(Uri.parse(u), m) },
                                     )
                                     Tab.Files -> FilesScreen(ui, vm, onOpenDrawer = openDrawer, onOpen = ::openFile, onShare = ::shareFile)
+                                    Tab.Vault -> VaultScreen(ui, vm, onOpenDrawer = openDrawer, onUnlock = ::unlockVault, onOpen = { u, m -> openFile(u, m) })
                                     Tab.Bookmarks -> PagesScreen(history = false, vm = vm, version = browserVersion, onOpenDrawer = openDrawer)
                                     Tab.History -> PagesScreen(history = true, vm = vm, version = browserVersion, onOpenDrawer = openDrawer)
                                 }
@@ -176,10 +190,30 @@ class MainActivity : ComponentActivity() {
                                 else -> DownloadOptionsScreen(ui, settings, vm, onPickTree = { pickTree.launch(null) })
                             }
                         }
+                        // Uygulama içi bildirim: "Sonraki bölüm indirilsin mi?"
+                        AnimatedVisibility(
+                            visible = ui.nextPrompt != null,
+                            modifier = Modifier.align(Alignment.TopCenter).padding(12.dp),
+                            enter = slideInVertically(tween(360, easing = VfEase)) { -it } + fadeIn(tween(240)),
+                            exit = slideOutVertically(tween(240, easing = VfEase)) { -it } + fadeOut(tween(180)),
+                        ) {
+                            val p = lastPrompt.value
+                            if (p != null) NextEpisodeBanner(p, onYes = vm::acceptNextPrompt, onNo = vm::dismissNextPrompt)
+                        }
                         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(12.dp)) { data ->
                             Snackbar(containerColor = Vf.Surface2, contentColor = Vf.Text) { Text(data.visuals.message) }
                         }
                     }
+                }
+                CompositionLocalProvider(LocalWideLayout provides wide) {
+                    if (wide) PermanentNavigationDrawer(drawerContent = { Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))) { drawerContent() } }) { body() }
+                    else ModalNavigationDrawer(
+                        drawerState = drawer,
+                        // Kaydırma ile açılma kapalı: sayfada kaydırırken menü yanlışlıkla açılıyordu. Açıkken kaydırarak kapanır.
+                        gesturesEnabled = drawer.isOpen,
+                        scrimColor = Color.Black.copy(alpha = 0.62f),
+                        drawerContent = drawerContent,
+                    ) { body() }
                 }
             }
         }
@@ -191,8 +225,36 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
+    override fun onStop() {
+        super.onStop()
+        // Arka plana geçince kasa kilitlenir. Oynatıcı hâlâ okuyor olabileceği için çözülmüş geçici dosya
+        // burada değil, uygulamaya dönüşte (onStart) silinir.
+        if (!isChangingConfigurations) vm.lockVault(clearFiles = false)
+    }
+
+    /** Parmak izi / yüz / ekran kilidi ile kasayı açar. */
+    private fun unlockVault() {
+        val strong = BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        val weak = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        val auth = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) strong else weak
+        if (BiometricManager.from(this).canAuthenticate(auth) != BiometricManager.BIOMETRIC_SUCCESS) {
+            vm.showMessage("Kasa için önce telefona ekran kilidi (PIN, desen ya da parmak izi) ayarlayın.")
+            return
+        }
+        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { vm.onVaultUnlocked() }
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                if (errorCode != BiometricPrompt.ERROR_USER_CANCELED && errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON && errorCode != BiometricPrompt.ERROR_CANCELED) vm.showMessage(errString.toString())
+            }
+        })
+        prompt.authenticate(
+            BiometricPrompt.PromptInfo.Builder().setTitle("Kasayı aç").setSubtitle("VideoFetcher kasası").setAllowedAuthenticators(auth).build(),
+        )
+    }
+
     override fun onStart() {
         super.onStart()
+        vm.clearVaultCache()
         vm.onAppForeground()
     }
 

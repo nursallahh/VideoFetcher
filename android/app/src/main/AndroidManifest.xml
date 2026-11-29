@@ -49,6 +49,21 @@
             </intent-filter>
         </activity>
 
+        <!-- Kasadaki dosyayı oynatıcıya geçici izinle vermek için -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- Uygulama kapalıyken devam eden indirmeler (WorkManager) -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+
         <service
             android:name=".download.DownloadService"
             android:exported="false"
