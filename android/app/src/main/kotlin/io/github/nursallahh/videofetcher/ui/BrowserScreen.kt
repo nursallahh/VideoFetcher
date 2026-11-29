@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -160,6 +161,7 @@ fun BrowserScreen(
 @Composable
 private fun AddressField(ui: UiState, settings: AppSettings, vm: MainViewModel, webView: WebView?, modifier: Modifier, onGo: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
     Row(
         modifier.height(44.dp).clip(RoundedCornerShape(12.dp)).background(Vf.Surface).padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -174,8 +176,12 @@ private fun AddressField(ui: UiState, settings: AppSettings, vm: MainViewModel, 
                 cursorBrush = SolidColor(Vf.AccentText),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { onGo() }),
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Adres" },
+                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.semantics { contentDescription = "Adres" },
             )
+        }
+        // Adres çubuğuna dokununca: yazılanı tek dokunuşla silen ✕
+        if (focused && ui.address.isNotEmpty()) {
+            VfIconButton(VfIcons.Close, "Adresi temizle", { vm.onAddressChange("") }, bg = Color.Transparent, tint = Vf.Muted, size = 40.dp, iconSize = 16.dp)
         }
         Box {
             VfIconButton(Icons.Filled.MoreVert, "Sayfa seçenekleri", { menu = true }, bg = Color.Transparent, tint = Vf.Muted, size = 40.dp)
