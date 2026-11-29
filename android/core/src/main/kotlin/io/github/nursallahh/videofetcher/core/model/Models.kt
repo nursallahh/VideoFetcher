@@ -3,8 +3,11 @@ package io.github.nursallahh.videofetcher.core.model
 /** Masaüstü `StreamProtocol` karşılığı. */
 enum class StreamProtocol { DirectFile, Hls, Dash }
 
-/** Masaüstü `JobState` karşılığı; Android akışı için `Cancelled` eklendi. */
-enum class JobState { Queued, Preparing, Downloading, Merging, Saving, Done, Failed, Cancelled }
+/** Masaüstü `JobState` karşılığı; Android akışı için `Cancelled` ve (F5) `Paused` eklendi. */
+enum class JobState { Queued, Preparing, Downloading, Merging, Saving, Done, Failed, Cancelled, Paused }
+
+/** F4: altyazı kaynağı. [format] "vtt", "srt" ya da "hls" (WebVTT segmentlerinden oluşan HLS listesi). */
+data class SubtitleTrack(val language: String, val name: String, val url: String, val format: String)
 
 /**
  * Masaüstü `MediaStreamCandidate` karşılığı.
@@ -27,6 +30,13 @@ data class MediaCandidate(
     val masterUrl: String? = null,
     val sizeBytes: Long? = null,
     val unsupportedReason: String? = null,
+    /** F2: yalnızca ses çıkarılır (.m4a). */
+    val audioOnly: Boolean = false,
+    /** F4: bu akışla ilişkili altyazılar (HLS master listesi ya da sayfada yakalananlar). */
+    val subtitles: List<SubtitleTrack> = emptyList(),
+    /** F6: segmentli DASH için MPD içindeki Representation kimlikleri; MPD metni [prefetchedManifest]'te. */
+    val dashVideoRepId: String? = null,
+    val dashAudioRepId: String? = null,
 )
 
 /** [byteRange] doluysa segment, URL'nin yalnızca bu bayt aralığıdır (#EXT-X-BYTERANGE). */
@@ -53,6 +63,10 @@ data class DashRepresentation(
     val bandwidthBps: Long?,
     /** Tek bir BaseURL dosyası mı (indirilebilir) yoksa SegmentTemplate/SegmentList mi. */
     val isSingleFile: Boolean,
+    val id: String = "",
+    /** F6: segmentli temsilin açılmış segment listesi (ilk eleman init segmenti olabilir). Çözülemediyse null. */
+    val segments: List<HlsSegment>? = null,
+    val durationSeconds: Double = 0.0,
 )
 
 data class DashManifest(
@@ -60,6 +74,8 @@ data class DashManifest(
     val drmScheme: String?,
     val videoTracks: List<DashRepresentation>,
     val audioTracks: List<DashRepresentation>,
+    val periodCount: Int = 1,
+    val isLive: Boolean = false,
 )
 
 /**
@@ -89,3 +105,21 @@ class DownloadException(
     cause: Throwable? = null,
     val httpCode: Int? = null,
 ) : Exception(message, cause)
+
+/** F9: kırpma aralığı (saniye). [endSeconds] null ise sona kadar. */
+data class TimeRange(val startSeconds: Double, val endSeconds: Double?) {
+    init { require(startSeconds >= 0 && (endSeconds == null || endSeconds > startSeconds)) { "Geçersiz zaman aralığı" } }
+}
+
+/** F12: yeniden kodlama gerektiren görüntü işlemleri. */
+enum class VideoEffect { None, HdrToSdr, Cinema }
+
+/** İş başına seçenekler (B2 ekranı). */
+data class DownloadOptions(
+    val trim: TimeRange? = null,
+    val effect: VideoEffect = VideoEffect.None,
+    /** F4: indirilip videonun yanına .srt olarak kaydedilecek altyazı. */
+    val subtitle: SubtitleTrack? = null,
+    /** F5: hata/iptalde ara dosyaları koru; sonraki çalıştırmada kaldığı yerden devam et. */
+    val resumable: Boolean = true,
+)

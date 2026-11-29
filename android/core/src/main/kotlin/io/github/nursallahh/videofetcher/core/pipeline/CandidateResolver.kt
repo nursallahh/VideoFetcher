@@ -7,6 +7,7 @@ import io.github.nursallahh.videofetcher.core.model.DownloadException
 import io.github.nursallahh.videofetcher.core.model.ErrorKind
 import io.github.nursallahh.videofetcher.core.model.MediaCandidate
 import io.github.nursallahh.videofetcher.core.model.StreamProtocol
+import io.github.nursallahh.videofetcher.core.model.SubtitleTrack
 import io.github.nursallahh.videofetcher.core.net.HttpFetcher
 import io.github.nursallahh.videofetcher.core.net.fetchText
 import io.github.nursallahh.videofetcher.core.net.httpError
@@ -84,21 +85,47 @@ class CandidateResolver(private val http: HttpFetcher) {
                 if (sub.isEncrypted) return ResolveResult.Protected(sub.keyMethod ?: "HLS-AES")
                 duration = sub.totalDurationSeconds
             }
-            return ResolveResult.Streams(parsed.variants.map { v ->
+            val subs = parsed.subtitles.map { SubtitleTrack(it.language, it.name, it.url, "hls") } + c.subtitles
+            val videos = parsed.variants.map { v ->
                 v.copy(
-                    title = title, durationSeconds = duration, masterUrl = c.url,
+                    title = title, durationSeconds = duration, masterUrl = c.url, subtitles = subs,
                     relevanceScore = Relevance.score(duration, v.bandwidthBps, v.url, v.resolution),
                     sizeBytes = Relevance.estimatedSizeBytes(duration, v.bandwidthBps),
                 )
-            })
+            }
+            return ResolveResult.Streams(videos + listOfNotNull(audioOnlyFrom(videos, duration)))
         }
         val warnings = if (parsed.isLive) listOf("Canlı yayın: yalnızca şu an listede bulunan bölüm indirilir.") else emptyList()
         val d = parsed.totalDurationSeconds
-        return ResolveResult.Streams(listOf(c.copy(
+        val main = c.copy(
             title = title, durationSeconds = d, resolution = c.resolution.ifBlank { "HLS" }, prefetchedManifest = text,
             relevanceScore = Relevance.score(d, c.bandwidthBps, c.url, c.resolution),
             sizeBytes = Relevance.estimatedSizeBytes(d, c.bandwidthBps),
-        )), warnings)
+        )
+        return ResolveResult.Streams(listOfNotNull(main, audioOnlyFrom(listOf(main), d)), warnings)
+    }
+
+    /**
+     * F2: yalnızca ses adayı. Ayrı ses grubu varsa yalnızca o indirilir; yoksa en düşük bant genişlikli
+     * video indirilip ses izi ayıklanır (indirme boyutu videoyla aynıdır, bu durum etikette belirtilir).
+     */
+    private fun audioOnlyFrom(videos: List<MediaCandidate>, duration: Double): MediaCandidate? {
+        if (videos.isEmpty()) return null
+        val withSep = videos.firstOrNull { it.separateAudioUrl != null }
+        val lowest = videos.minByOrNull { it.bandwidthBps ?: Long.MAX_VALUE }!!
+        val top = videos.maxOf { it.relevanceScore }
+        return if (withSep != null) {
+            withSep.copy(
+                id = Ids.short(), url = withSep.separateAudioUrl!!, separateAudioUrl = null, audioOnly = true,
+                resolution = "Ses", videoCodec = "none", bandwidthBps = 128_000, prefetchedManifest = null,
+                sizeBytes = Relevance.estimatedSizeBytes(duration, 128_000), relevanceScore = maxOf(40, top - 1),
+            )
+        } else {
+            lowest.copy(
+                id = Ids.short(), audioOnly = true, resolution = "Ses", videoCodec = "none",
+                relevanceScore = maxOf(40, top - 1),
+            )
+        }
     }
 
     private fun resolveDash(c: MediaCandidate, title: String): ResolveResult {
@@ -107,21 +134,38 @@ class CandidateResolver(private val http: HttpFetcher) {
             throw DownloadException(ErrorKind.Unsupported, "DASH (.mpd) listesi okunamadı.", e)
         }
         if (dash.isDrmProtected) return ResolveResult.Protected(dash.drmScheme ?: "DASH-EME")
-        val audio = dash.audioTracks.firstOrNull { it.isSingleFile } ?: dash.audioTracks.firstOrNull()
-        return ResolveResult.Streams(dash.videoTracks.map { v ->
+        val warnings = mutableListOf<String>()
+        if (dash.periodCount > 1) warnings += "Bu DASH listesi ${dash.periodCount} bölümden (periyot) oluşuyor; yalnızca ilk bölüm indirilir."
+        fun usable(r: io.github.nursallahh.videofetcher.core.model.DashRepresentation) = r.isSingleFile || r.segments != null
+        val audio = dash.audioTracks.firstOrNull { usable(it) } ?: dash.audioTracks.firstOrNull()
+        val videos = dash.videoTracks.map { v ->
             val reason = when {
-                !v.isSingleFile -> "Bu DASH akışı segmentli (SegmentTemplate). Android sürümü şimdilik yalnızca tek dosyalı DASH akışlarını indirebiliyor."
-                audio != null && !audio.isSingleFile -> "Bu DASH akışının sesi segmentli; şimdilik desteklenmiyor."
+                dash.isLive -> "Canlı (dinamik) DASH yayınları desteklenmiyor."
+                !usable(v) -> "Bu DASH akışının segment listesi çözülemedi."
+                audio != null && !usable(audio) -> "Bu DASH akışının ses segmentleri çözülemedi."
                 else -> null
             }
             MediaCandidate(
                 id = Ids.short(), url = v.url, title = title, protocol = StreamProtocol.Dash,
                 videoCodec = v.codecs, audioCodec = audio?.codecs ?: "none", resolution = v.resolution,
                 bandwidthBps = v.bandwidthBps, headers = c.headers, separateAudioUrl = audio?.url, masterUrl = c.url,
-                relevanceScore = Relevance.score(0.0, v.bandwidthBps, c.url, v.resolution),
-                unsupportedReason = reason,
+                durationSeconds = v.durationSeconds, prefetchedManifest = text,
+                dashVideoRepId = v.id, dashAudioRepId = audio?.id,
+                relevanceScore = Relevance.score(v.durationSeconds, v.bandwidthBps, c.url, v.resolution),
+                sizeBytes = Relevance.estimatedSizeBytes(v.durationSeconds, v.bandwidthBps),
+                unsupportedReason = reason, subtitles = c.subtitles,
             )
-        })
+        }
+        val audioOnly = audio?.takeIf { usable(it) && !dash.isLive }?.let { a ->
+            MediaCandidate(
+                id = Ids.short(), url = a.url, title = title, protocol = StreamProtocol.Dash, videoCodec = "none",
+                audioCodec = a.codecs, resolution = "Ses", bandwidthBps = a.bandwidthBps, headers = c.headers, masterUrl = c.url,
+                durationSeconds = a.durationSeconds, prefetchedManifest = text, dashAudioRepId = a.id, audioOnly = true,
+                relevanceScore = maxOf(40, (videos.maxOfOrNull { it.relevanceScore } ?: 50) - 1),
+                sizeBytes = Relevance.estimatedSizeBytes(a.durationSeconds, a.bandwidthBps),
+            )
+        }
+        return ResolveResult.Streams(videos + listOfNotNull(audioOnly), warnings)
     }
 
     private data class Quad(val a: MediaClassifier.Sniffed, val b: String, val c: Long?, val d: String)
@@ -132,18 +176,27 @@ class CandidateBook {
     val primary = mutableListOf<MediaCandidate>()
     val other = mutableListOf<MediaCandidate>()
 
-    /** true: liste değişti. */
+    /** true: liste değişti. Aynı URL'nin "yalnızca ses" hali ayrı aday sayılır. */
     fun add(c: MediaCandidate): Boolean {
-        primary.firstOrNull { it.url == c.url && it.resolution == "HLS" && c.resolution != "HLS" }?.let { primary.remove(it) }
-        val dup = primary.any { it.url == c.url || (it.protocol == StreamProtocol.DirectFile && c.protocol == StreamProtocol.DirectFile && Urls.pathOnly(it.url) == Urls.pathOnly(c.url)) } ||
-            other.any { it.url == c.url }
-        if (dup) return false
+        primary.firstOrNull { it.url == c.url && it.resolution == "HLS" && c.resolution != "HLS" && !c.audioOnly }?.let { primary.remove(it) }
+        fun same(a: MediaCandidate) = a.audioOnly == c.audioOnly &&
+            (a.url == c.url || (a.protocol == StreamProtocol.DirectFile && c.protocol == StreamProtocol.DirectFile && Urls.pathOnly(a.url) == Urls.pathOnly(c.url)))
+        if (primary.any(::same) || other.any(::same)) return false
         if (c.relevanceScore >= 40) {
             primary += c
-            primary.sortWith(compareByDescending<MediaCandidate> { it.relevanceScore }.thenByDescending { it.bandwidthBps ?: 0 })
+            primary.sortWith(compareBy<MediaCandidate> { it.audioOnly }.thenByDescending { it.relevanceScore }.thenByDescending { it.bandwidthBps ?: 0 })
         } else other += c
         return true
     }
 
     fun clear() { primary.clear(); other.clear() }
+
+    /** F2/F4: bir sayfada yakalanan altyazıyı tüm adaylara iliştirir. */
+    fun attachSubtitle(t: SubtitleTrack): Boolean {
+        var changed = false
+        for (list in listOf(primary, other)) for (i in list.indices) {
+            if (list[i].subtitles.none { it.url == t.url }) { list[i] = list[i].copy(subtitles = list[i].subtitles + t); changed = true }
+        }
+        return changed
+    }
 }

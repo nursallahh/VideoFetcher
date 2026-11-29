@@ -133,7 +133,7 @@ class DownloadIntegrationTests {
 
     private fun resolveStreams(url: String): List<MediaCandidate> = runBlocking {
         when (val r = CandidateResolver(http).analyzeLink(url)) {
-            is ResolveResult.Streams -> r.candidates
+            is ResolveResult.Streams -> r.candidates.filter { !it.audioOnly }
             else -> error("akış bekleniyordu: $r")
         }
     }

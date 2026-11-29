@@ -2,20 +2,25 @@ package io.github.nursallahh.videofetcher.core.dash
 
 import io.github.nursallahh.videofetcher.core.model.DashManifest
 import io.github.nursallahh.videofetcher.core.model.DashRepresentation
+import io.github.nursallahh.videofetcher.core.model.HlsSegment
 import io.github.nursallahh.videofetcher.core.util.Urls
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.math.ceil
 
 /**
  * `DashManifestParser.cs` portu. Eklenenler:
- * - MPD/Period/AdaptationSet düzeyindeki BaseURL zinciri,
- * - SegmentTemplate/SegmentList içeren temsillerin `isSingleFile=false` işaretlenmesi
- *   (masaüstü bunları yt-dlp'ye bırakıyordu; Android v1 yalnızca tek dosyalı temsilleri indirir),
+ * - MPD/Period/AdaptationSet/Representation düzeyindeki BaseURL zinciri,
+ * - F6: SegmentTemplate (`$Number$`, `$Number%05d$`, `$Time$`, `$RepresentationID$`, `$Bandwidth$`;
+ *   süre tabanlı ya da SegmentTimeline) ve SegmentList açılımı,
  * - DTD/harici varlık çözümlemesi kapalı (XXE koruması).
+ * Sınırlar: canlı (type="dynamic") MPD ve çok periyotlu içerikte yalnızca ilk periyot.
  */
 object DashParser {
+    private const val MAX_SEGMENTS = 50_000
+
     fun parse(mpdXml: String, baseUrl: String): DashManifest {
         require(mpdXml.isNotBlank()) { "Boş MPD" }
         val f = DocumentBuilderFactory.newInstance().apply {
@@ -32,18 +37,23 @@ object DashParser {
         val protections = descendants(root, "ContentProtection")
         val isDrm = protections.isNotEmpty()
         val drmScheme = protections.firstOrNull()?.getAttribute("schemeIdUri")?.ifBlank { null }
+        val isLive = root.getAttribute("type").equals("dynamic", true)
+        val mpdDuration = parseIsoDuration(root.getAttribute("mediaPresentationDuration"))
 
         val mpdBase = childText(root, "BaseURL")?.let { Urls.resolve(baseUrl, it) } ?: baseUrl
         val videos = mutableListOf<DashRepresentation>()
         val audios = mutableListOf<DashRepresentation>()
+        val periods = children(root, "Period")
 
-        for (period in children(root, "Period")) {
+        periods.firstOrNull()?.let { period ->
+            val periodDuration = parseIsoDuration(period.getAttribute("duration")) ?: mpdDuration ?: 0.0
             val periodBase = childText(period, "BaseURL")?.let { Urls.resolve(mpdBase, it) } ?: mpdBase
             for (adapt in children(period, "AdaptationSet")) {
                 val mime = adapt.getAttribute("mimeType")
                 val ct = adapt.getAttribute("contentType")
                 val adaptBase = childText(adapt, "BaseURL")?.let { Urls.resolve(periodBase, it) } ?: periodBase
-                val adaptSegmented = children(adapt, "SegmentTemplate").isNotEmpty() || children(adapt, "SegmentList").isNotEmpty()
+                val adaptTemplate = children(adapt, "SegmentTemplate").firstOrNull()
+                val adaptList = children(adapt, "SegmentList").firstOrNull()
                 for (rep in children(adapt, "Representation")) {
                     val repMime = rep.getAttribute("mimeType").ifBlank { mime }
                     val isVideo = repMime.startsWith("video/", true) || ct == "video"
@@ -52,16 +62,127 @@ object DashParser {
                     val w = rep.getAttribute("width").ifBlank { adapt.getAttribute("width") }
                     val h = rep.getAttribute("height").ifBlank { adapt.getAttribute("height") }
                     val res = if (w.isNotBlank() && h.isNotBlank()) "${w}x$h" else "Auto"
+                    val id = rep.getAttribute("id")
+                    val bandwidth = rep.getAttribute("bandwidth").toLongOrNull()
                     val repBaseText = childText(rep, "BaseURL")
-                    val url = repBaseText?.let { Urls.resolve(adaptBase, it) } ?: adaptBase
-                    val segmented = adaptSegmented || children(rep, "SegmentTemplate").isNotEmpty() || children(rep, "SegmentList").isNotEmpty()
+                    val repBase = repBaseText?.let { Urls.resolve(adaptBase, it) } ?: adaptBase
+
+                    val repTemplate = children(rep, "SegmentTemplate").firstOrNull()
+                    val repList = children(rep, "SegmentList").firstOrNull()
+                    val segments: List<HlsSegment>? = when {
+                        repTemplate != null || adaptTemplate != null ->
+                            runCatching { expandTemplate(repTemplate, adaptTemplate, repBase, id, bandwidth, periodDuration) }.getOrNull()
+                        repList != null || adaptList != null ->
+                            runCatching { expandList(repList ?: adaptList!!, repBase) }.getOrNull()
+                        else -> null
+                    }
+                    val segmented = repTemplate != null || adaptTemplate != null || repList != null || adaptList != null
                     val single = !segmented && (repBaseText != null || childText(adapt, "BaseURL") != null)
-                    val r = DashRepresentation(url, codecs, res, rep.getAttribute("bandwidth").toLongOrNull(), single)
+                    val dur = segments?.sumOf { it.durationSeconds }?.takeIf { it > 0 } ?: periodDuration
+                    val r = DashRepresentation(repBase, codecs, res, bandwidth, single, id, if (segmented) segments else null, dur)
                     if (isVideo) videos += r else if (isAudio) audios += r
                 }
             }
         }
-        return DashManifest(isDrm, drmScheme, videos.sortedByDescending { it.bandwidthBps ?: 0 }, audios.sortedByDescending { it.bandwidthBps ?: 0 })
+        return DashManifest(
+            isDrm, drmScheme,
+            videos.sortedByDescending { it.bandwidthBps ?: 0 }, audios.sortedByDescending { it.bandwidthBps ?: 0 },
+            periodCount = periods.size, isLive = isLive,
+        )
+    }
+
+    /** Representation düzeyi öznitelikleri AdaptationSet düzeyindekileri ezer. */
+    private fun attr(name: String, rep: Element?, adapt: Element?): String? =
+        rep?.getAttribute(name)?.ifBlank { null } ?: adapt?.getAttribute(name)?.ifBlank { null }
+
+    private fun expandTemplate(rep: Element?, adapt: Element?, base: String, repId: String, bandwidth: Long?, periodDuration: Double): List<HlsSegment> {
+        val media = attr("media", rep, adapt) ?: error("SegmentTemplate@media yok")
+        val init = attr("initialization", rep, adapt)
+        val startNumber = attr("startNumber", rep, adapt)?.toLongOrNull() ?: 1L
+        val timescale = attr("timescale", rep, adapt)?.toLongOrNull()?.takeIf { it > 0 } ?: 1L
+        val pto = attr("presentationTimeOffset", rep, adapt)?.toLongOrNull() ?: 0L
+        val out = mutableListOf<HlsSegment>()
+        var idx = 0
+        if (init != null) out += HlsSegment(idx++, Urls.resolve(base, fill(init, repId, bandwidth, null, null)), 0.0)
+
+        // rep/adapt burada SegmentTemplate öğeleridir; SegmentTimeline onların çocuğudur.
+        val timeline = listOfNotNull(rep, adapt).firstNotNullOfOrNull { e -> children(e, "SegmentTimeline").firstOrNull() }
+        if (timeline != null) {
+            var number = startNumber
+            var t = 0L
+            val periodEnd = if (periodDuration > 0) pto + (periodDuration * timescale).toLong() else Long.MAX_VALUE
+            val ss = children(timeline, "S")
+            for ((si, s) in ss.withIndex()) {
+                s.getAttribute("t").toLongOrNull()?.let { t = it }
+                val d = s.getAttribute("d").toLongOrNull() ?: error("S@d yok")
+                var r = s.getAttribute("r").toLongOrNull() ?: 0L
+                if (r < 0) {
+                    // r=-1: sonraki S'nin t'sine ya da periyot sonuna kadar tekrar.
+                    val nextT = ss.getOrNull(si + 1)?.getAttribute("t")?.toLongOrNull() ?: periodEnd
+                    r = if (nextT == Long.MAX_VALUE) 0 else maxOf(0L, ceil((nextT - t).toDouble() / d).toLong() - 1)
+                }
+                for (k in 0..r) {
+                    out += HlsSegment(idx++, Urls.resolve(base, fill(media, repId, bandwidth, number, t)), d.toDouble() / timescale)
+                    t += d; number++
+                    if (out.size > MAX_SEGMENTS) error("Çok fazla segment")
+                }
+            }
+        } else {
+            val d = attr("duration", rep, adapt)?.toLongOrNull() ?: error("SegmentTemplate@duration yok")
+            if (periodDuration <= 0) error("Periyot süresi bilinmiyor")
+            val count = ceil(periodDuration * timescale / d).toLong()
+            if (count > MAX_SEGMENTS) error("Çok fazla segment")
+            for (k in 0 until count) {
+                val segDur = minOf(d.toDouble() / timescale, periodDuration - k * d.toDouble() / timescale)
+                out += HlsSegment(idx++, Urls.resolve(base, fill(media, repId, bandwidth, startNumber + k, pto + k * d)), segDur)
+            }
+        }
+        return out
+    }
+
+    private fun expandList(list: Element, base: String): List<HlsSegment> {
+        val out = mutableListOf<HlsSegment>()
+        val timescale = list.getAttribute("timescale").toLongOrNull()?.takeIf { it > 0 } ?: 1L
+        val dur = list.getAttribute("duration").toLongOrNull()?.let { it.toDouble() / timescale } ?: 0.0
+        var idx = 0
+        children(list, "Initialization").firstOrNull()?.let { i ->
+            val src = i.getAttribute("sourceURL").ifBlank { null }
+            out += HlsSegment(idx++, src?.let { Urls.resolve(base, it) } ?: base, 0.0, parseRange(i.getAttribute("range")))
+        }
+        for (su in children(list, "SegmentURL")) {
+            val m = su.getAttribute("media").ifBlank { null }
+            out += HlsSegment(idx++, m?.let { Urls.resolve(base, it) } ?: base, dur, parseRange(su.getAttribute("mediaRange")))
+        }
+        return out
+    }
+
+    private fun parseRange(s: String?): LongRange? {
+        val m = Regex("""^(\d+)-(\d+)$""").find(s?.trim() ?: return null) ?: return null
+        return m.groupValues[1].toLong()..m.groupValues[2].toLong()
+    }
+
+    private val tokenRe = Regex("""\$(RepresentationID|Number|Bandwidth|Time)(%0(\d+)d)?\$|\$\$""")
+
+    fun fill(template: String, repId: String, bandwidth: Long?, number: Long?, time: Long?): String =
+        tokenRe.replace(template) { m ->
+            if (m.value == "$$") return@replace "$"
+            val raw: String = when (m.groupValues[1]) {
+                "RepresentationID" -> repId
+                "Number" -> number?.toString() ?: m.value
+                "Bandwidth" -> bandwidth?.toString() ?: m.value
+                "Time" -> time?.toString() ?: m.value
+                else -> m.value
+            }
+            val width = m.groupValues[3].toIntOrNull()
+            if (width != null && raw.all { it.isDigit() }) raw.padStart(width, '0') else raw
+        }
+
+    /** "PT1H2M3.5S", "P1DT2H" → saniye. */
+    fun parseIsoDuration(s: String?): Double? {
+        if (s.isNullOrBlank()) return null
+        val m = Regex("""^P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$""").find(s.trim()) ?: return null
+        val (d, h, mi, se) = m.destructured
+        return (d.toDoubleOrNull() ?: 0.0) * 86400 + (h.toDoubleOrNull() ?: 0.0) * 3600 + (mi.toDoubleOrNull() ?: 0.0) * 60 + (se.toDoubleOrNull() ?: 0.0)
     }
 
     private fun children(e: Element, local: String): List<Element> {

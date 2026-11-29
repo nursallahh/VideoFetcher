@@ -22,6 +22,11 @@ class TestServer(private val root: File) : AutoCloseable {
     @Volatile var headMethodAllowed = true
     val requests = AtomicInteger(0)
     val rangeRequests = AtomicInteger(0)
+    /** Gövde olarak gönderilen toplam bayt (devam ettirme testleri için). */
+    val bytesServed = java.util.concurrent.atomic.AtomicLong(0)
+    val pathHits = ConcurrentHashMap<String, AtomicInteger>()
+    /** Slow modunda her 16 KB arası bekleme (ms). */
+    @Volatile var slowDelayMs = 20L
     private val flakyCounts = ConcurrentHashMap<String, AtomicInteger>()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 64)
     private val pool = Executors.newFixedThreadPool(32) { r -> Thread(r, "test-http").apply { isDaemon = true } }
@@ -38,6 +43,7 @@ class TestServer(private val root: File) : AutoCloseable {
     private fun handle(ex: HttpExchange) {
         requests.incrementAndGet()
         val path = ex.requestURI.path
+        pathHits.computeIfAbsent(path) { AtomicInteger(0) }.incrementAndGet()
         if (path == "/redirect") { ex.responseHeaders.add("Location", "/media/sample.mp4"); ex.sendResponseHeaders(302, -1); ex.close(); return }
         if (path == "/page.html") {
             val body = "<!doctype html><html><head><title>Sayfa</title></head><body><video src=\"/media/sample.mp4\"></video></body></html>".toByteArray()
@@ -48,6 +54,8 @@ class TestServer(private val root: File) : AutoCloseable {
         val bytes = file.readBytes()
         val ct = when (file.extension) { "m3u8" -> "application/vnd.apple.mpegurl"; "mpd" -> "application/dash+xml"; "mp4", "php" -> "video/mp4"; "ts" -> "video/mp2t"; else -> "application/octet-stream" }
         ex.responseHeaders.add("Content-Type", ct)
+        val etag = "\"" + sha256Bytes(bytes).take(16) + "\""
+        ex.responseHeaders.add("ETag", etag)
         if (mode != Mode.NoRange) ex.responseHeaders.add("Accept-Ranges", "bytes")
         if (ex.requestMethod == "HEAD") {
             if (!headMethodAllowed) { ex.sendResponseHeaders(405, -1); ex.close(); return }
@@ -55,7 +63,9 @@ class TestServer(private val root: File) : AutoCloseable {
         }
         val rangeHeader = ex.requestHeaders.getFirst("Range")
         var start = 0; var end = bytes.size - 1; var status = 200
-        if (rangeHeader != null && (mode == Mode.Range || mode == Mode.Flaky || mode == Mode.Slow)) {
+        val ifRange = ex.requestHeaders.getFirst("If-Range")
+        val rangeAllowed = ifRange == null || ifRange == etag
+        if (rangeHeader != null && rangeAllowed && (mode == Mode.Range || mode == Mode.Flaky || mode == Mode.Slow)) {
             rangeRequests.incrementAndGet()
             val m = Regex("""bytes=(\d+)-(\d*)""").find(rangeHeader)!!
             start = m.groupValues[1].toInt(); end = m.groupValues[2].toIntOrNull()?.coerceAtMost(bytes.size - 1) ?: (bytes.size - 1)
@@ -69,19 +79,21 @@ class TestServer(private val root: File) : AutoCloseable {
                 val key = "$path#$start"
                 val c = flakyCounts.computeIfAbsent(key) { AtomicInteger(0) }.incrementAndGet()
                 if (c <= flakyFailuresPerPath && len > flakyCutBytes) {
-                    os.write(bytes, start, flakyCutBytes); os.flush()
+                    os.write(bytes, start, flakyCutBytes); os.flush(); bytesServed.addAndGet(flakyCutBytes.toLong())
                     throw java.io.IOException("bağlantı kasıtlı kesildi")
                 }
             }
             if (mode == Mode.Slow) {
                 var off = start
-                while (off <= end) { val n = minOf(16 * 1024, end - off + 1); os.write(bytes, off, n); os.flush(); off += n; Thread.sleep(20) }
-            } else os.write(bytes, start, len)
+                while (off <= end) { val n = minOf(16 * 1024, end - off + 1); os.write(bytes, off, n); os.flush(); bytesServed.addAndGet(n.toLong()); off += n; Thread.sleep(slowDelayMs) }
+            } else { os.write(bytes, start, len); bytesServed.addAndGet(len.toLong()) }
         }
     }
 
     override fun close() { server.stop(0); pool.shutdownNow() }
 }
+
+fun sha256Bytes(b: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
 fun sha256(f: File): String = MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
 
@@ -107,10 +119,19 @@ object Ffmpeg {
 
 /** JVM test remuxer'ı: Android'deki MediaMuxer'ın yerini alan ffmpeg `-c copy`. */
 class FfmpegRemuxer : Remuxer {
-    override fun remux(video: File, audio: File?, output: File): RemuxReport {
-        val args = mutableListOf("-i", video.path)
-        if (audio != null) args += listOf("-i", audio.path, "-map", "0:v:0", "-map", "1:a:0") else args += listOf("-map", "0:v:0?", "-map", "0:a:0?")
-        args += listOf("-c", "copy", "-movflags", "+faststart", output.path)
+    override fun remux(video: File, audio: File?, output: File, audioOnly: Boolean, trim: io.github.nursallahh.videofetcher.core.model.TimeRange?): RemuxReport {
+        val args = mutableListOf<String>()
+        // Giriş tarafında -ss: anahtar kareye en yakın noktadan kayıpsız kesim (MediaExtractor.seekTo SYNC karşılığı).
+        if (trim != null) args += listOf("-ss", trim.startSeconds.toString())
+        args += listOf("-i", video.path)
+        if (audio != null) { if (trim != null) args += listOf("-ss", trim.startSeconds.toString()); args += listOf("-i", audio.path) }
+        if (trim?.endSeconds != null) args += listOf("-t", (trim.endSeconds!! - trim.startSeconds).toString())
+        args += when {
+            audioOnly -> listOf("-map", if (audio != null) "1:a:0" else "0:a:0", "-vn")
+            audio != null -> listOf("-map", "0:v:0", "-map", "1:a:0")
+            else -> listOf("-map", "0:v:0?", "-map", "0:a:0?")
+        }
+        args += listOf("-c", "copy", "-movflags", "+faststart", "-f", "mp4", output.path)
         Ffmpeg.run(*args.toTypedArray())
         val pr = Ffmpeg.probe(output)
         return RemuxReport(pr.streams.any { it.contains("video") }, pr.streams.any { it.contains("audio") })
@@ -122,7 +143,7 @@ object Fixtures {
     val root: File by lazy { File(System.getProperty("java.io.tmpdir"), "vf-fixtures").apply { build(this) } }
 
     private fun build(r: File) {
-        if (File(r, ".ok").exists()) return
+        if (File(r, ".ok2").exists()) return
         r.deleteRecursively(); r.mkdirs()
         val media = File(r, "media").apply { mkdirs() }
         // 9 MB rastgele gövde + ftyp başlığı: paralel range yolunu ve SHA eşitliğini sınamak için
@@ -131,7 +152,7 @@ object Fixtures {
         byteArrayOf(0, 0, 0, 0x18, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte()).copyInto(big)
         File(media, "big.mp4").writeBytes(big)
         File(media, "big_disguised.php").writeBytes(big)
-        if (!Ffmpeg.available) { File(r, ".ok").writeText("noffmpeg"); return }
+        if (!Ffmpeg.available) { File(r, ".ok2").writeText("noffmpeg"); return }
         // Gerçek 12 sn H.264 + AAC MP4
         Ffmpeg.run("-f", "lavfi", "-i", "testsrc=size=640x360:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
             "-t", "12", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "50", "-c:a", "aac", "-b:a", "96k", File(media, "sample.mp4").path)
@@ -183,6 +204,32 @@ object Fixtures {
               </Period>
             </MPD>
         """.trimIndent())
-        File(r, ".ok").writeText("ok")
+        // F6: segmentli DASH — SegmentTimeline, süre tabanlı $Number$ ve SegmentList
+        for ((name, extra) in listOf(
+            "dashtl" to listOf("-use_template", "1", "-use_timeline", "1"),
+            "dashnum" to listOf("-use_template", "1", "-use_timeline", "0"),
+            "dashlist" to listOf("-use_template", "0"),
+        )) {
+            val d = File(r, name).apply { mkdirs() }
+            Ffmpeg.run(*(listOf("-i", src, "-map", "0:v", "-map", "0:a", "-c", "copy", "-f", "dash", "-seg_duration", "2") + extra + listOf(File(d, "manifest.mpd").path)).toTypedArray())
+        }
+        // F4: WebVTT segmentli HLS altyazısı + master
+        val subs = File(r, "hlssubs").apply { mkdirs() }
+        File(subs, "s0.vtt").writeText("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000\n\n00:00:01.000 --> 00:00:02.500\nMerhaba <b>dünya</b>\n\n00:00:03.000 --> 00:00:04.000\nİkinci satır\n")
+        File(subs, "s1.vtt").writeText("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:1440000,LOCAL:00:00:00.000\n\n00:00:00.500 --> 00:00:01.500\nÜçüncü\n")
+        File(subs, "tr.m3u8").writeText("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\ns0.vtt\n#EXTINF:6,\ns1.vtt\n#EXT-X-ENDLIST\n")
+        File(r, "hls/master_subs.m3u8").writeText(File(r, "hls/master.m3u8").readText().replace("#EXT-X-STREAM-INF:", "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Türkçe\",LANGUAGE=\"tr\",URI=\"../hlssubs/tr.m3u8\"\n#EXT-X-STREAM-INF:"))
+        File(r, ".ok2").writeText("ok")
+    }
+}
+
+/** Test VideoProcessor'ı: Android'deki Media3 Transformer'ın yerine ffmpeg filtreleri. */
+class FfmpegProcessor : io.github.nursallahh.videofetcher.core.pipeline.VideoProcessor {
+    var calls = 0
+    override fun process(input: File, output: File, effect: io.github.nursallahh.videofetcher.core.model.VideoEffect, progress: (Double) -> Unit) {
+        calls++
+        val vf = if (effect == io.github.nursallahh.videofetcher.core.model.VideoEffect.Cinema) "eq=contrast=1.08:saturation=1.15,unsharp=5:5:0.6" else "format=yuv420p"
+        Ffmpeg.run("-i", input.path, "-vf", vf, "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "copy", "-f", "mp4", output.path)
+        progress(1.0)
     }
 }
