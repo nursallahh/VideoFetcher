@@ -1,0 +1,95 @@
+From 89301c9d9cbdd492a078e367d7728aef844c32a2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 00:40:23 +0300
+Subject: [PATCH 1/2] app: media3 overlay settings without package-specific
+ type
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01U7M1DnBGSVjByQfwqcJKnF
+---
+ .../nursallahh/videofetcher/media/Media3VideoProcessor.kt     | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/media/Media3VideoProcessor.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/media/Media3VideoProcessor.kt
+index 8bb8f1d..ffc5e0c 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/media/Media3VideoProcessor.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/media/Media3VideoProcessor.kt
+@@ -11,7 +11,6 @@ import androidx.media3.common.util.UnstableApi
+ import androidx.media3.effect.Contrast
+ import androidx.media3.effect.HslAdjustment
+ import androidx.media3.effect.OverlayEffect
+-import androidx.media3.effect.OverlaySettings
+ import androidx.media3.effect.StaticOverlaySettings
+ import androidx.media3.effect.TextOverlay
+ import com.google.common.collect.ImmutableList
+@@ -134,7 +133,8 @@ class Media3VideoProcessor(private val context: Context) : VideoProcessor {
+             return s
+         }
+ 
+-        override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
++        // Dönüş türü bilerek yazılmadı: OverlaySettings, Media3 sürümüne göre effect ya da common paketinde.
++        override fun getOverlaySettings(presentationTimeUs: Long) = settings
+     }
+ 
+     private fun pollProgress(t: Transformer, progress: (Double) -> Unit, done: CountDownLatch) {
+-- 
+2.43.0
+
+
+From 8f5393196c71c512e731b36eeb9bb912ed654487 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 00:42:13 +0300
+Subject: [PATCH 2/2] app: media3 1.5 OverlaySettings.Builder, typed overlay
+ list
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01U7M1DnBGSVjByQfwqcJKnF
+---
+ .../videofetcher/media/Media3VideoProcessor.kt         | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/media/Media3VideoProcessor.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/media/Media3VideoProcessor.kt
+index ffc5e0c..80c5581 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/media/Media3VideoProcessor.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/media/Media3VideoProcessor.kt
+@@ -11,7 +11,8 @@ import androidx.media3.common.util.UnstableApi
+ import androidx.media3.effect.Contrast
+ import androidx.media3.effect.HslAdjustment
+ import androidx.media3.effect.OverlayEffect
+-import androidx.media3.effect.StaticOverlaySettings
++import androidx.media3.effect.OverlaySettings
++import androidx.media3.effect.TextureOverlay
+ import androidx.media3.effect.TextOverlay
+ import com.google.common.collect.ImmutableList
+ import android.graphics.Color as AndroidColor
+@@ -67,7 +68,7 @@ class Media3VideoProcessor(private val context: Context) : VideoProcessor {
+                     videoEffects += Contrast(0.08f)
+                     videoEffects += HslAdjustment.Builder().adjustSaturation(15f).build()
+                 }
+-                if (!burnIn.isNullOrEmpty()) videoEffects += OverlayEffect(ImmutableList.of(SubtitleOverlay(burnIn, videoHeight(input))))
++                if (!burnIn.isNullOrEmpty()) videoEffects += OverlayEffect(ImmutableList.of<TextureOverlay>(SubtitleOverlay(burnIn, videoHeight(input))))
+                 val item = EditedMediaItem.Builder(MediaItem.fromUri(android.net.Uri.fromFile(input)))
+                     .setEffects(Effects(emptyList(), videoEffects))
+                     .build()
+@@ -117,7 +118,7 @@ class Media3VideoProcessor(private val context: Context) : VideoProcessor {
+      */
+     private class SubtitleOverlay(private val cues: List<Subtitles.Cue>, height: Int) : TextOverlay() {
+         private val sizePx = maxOf(22, height / 16)
+-        private val settings = StaticOverlaySettings.Builder()
++        private val settings = OverlaySettings.Builder()
+             .setOverlayFrameAnchor(0f, -1f)
+             .setBackgroundFrameAnchor(0f, -0.88f)
+             .build()
+@@ -133,8 +134,7 @@ class Media3VideoProcessor(private val context: Context) : VideoProcessor {
+             return s
+         }
+ 
+-        // Dönüş türü bilerek yazılmadı: OverlaySettings, Media3 sürümüne göre effect ya da common paketinde.
+-        override fun getOverlaySettings(presentationTimeUs: Long) = settings
++        override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = settings
+     }
+ 
+     private fun pollProgress(t: Transformer, progress: (Double) -> Unit, done: CountDownLatch) {
+-- 
+2.43.0
+

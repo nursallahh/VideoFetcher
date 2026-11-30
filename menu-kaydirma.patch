@@ -1,0 +1,29 @@
+From d4f1ce48554a7a55e75adbb31f02cecf4e891fbd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 00:17:29 +0300
+Subject: [PATCH] app: drawer opens only from menu button (swipe conflicted
+ with page scrolling)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01U7M1DnBGSVjByQfwqcJKnF
+---
+ .../kotlin/io/github/nursallahh/videofetcher/MainActivity.kt   | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/MainActivity.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/MainActivity.kt
+index 52b074e..fe70e45 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/MainActivity.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/MainActivity.kt
+@@ -122,7 +122,8 @@ class MainActivity : ComponentActivity() {
+ 
+                 ModalNavigationDrawer(
+                     drawerState = drawer,
+-                    gesturesEnabled = ui.overlay == Overlay.None,
++                    // Kaydırma ile açılma kapalı: sayfada kaydırırken menü yanlışlıkla açılıyordu. Açıkken kaydırarak kapanır.
++                    gesturesEnabled = drawer.isOpen,
+                     scrimColor = Color.Black.copy(alpha = 0.62f),
+                     drawerContent = {
+                         DrawerContent(
+-- 
+2.43.0
+

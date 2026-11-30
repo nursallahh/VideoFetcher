@@ -1,0 +1,330 @@
+From 297c9f50068738c2be25a2506cd5894a606648f5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 00:38:32 +0300
+Subject: [PATCH] app: compact URL bar (host only when idle, reload/clear),
+ more colour (section tints, gradients, coloured stats)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01U7M1DnBGSVjByQfwqcJKnF
+---
+ .../videofetcher/ui/BrowserScreen.kt          | 47 +++++++++++--------
+ .../nursallahh/videofetcher/ui/Components.kt  |  8 +++-
+ .../videofetcher/ui/DownloadsScreen.kt        | 24 ++++++----
+ .../nursallahh/videofetcher/ui/Drawer.kt      | 28 ++++++-----
+ .../nursallahh/videofetcher/ui/Theme.kt       |  6 +++
+ 5 files changed, 72 insertions(+), 41 deletions(-)
+
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/BrowserScreen.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/BrowserScreen.kt
+index 16da56a..d4d6ae6 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/BrowserScreen.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/BrowserScreen.kt
+@@ -54,6 +54,7 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.alpha
+ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.draw.shadow
++import androidx.compose.ui.graphics.Brush
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.SolidColor
+ import androidx.compose.ui.focus.onFocusChanged
+@@ -106,17 +107,17 @@ fun BrowserScreen(
+ 
+     Column(Modifier.fillMaxSize().background(Vf.Bg)) {
+         // Tek satır: menü · adres · sekmeler
+-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-            if (!LocalWideLayout.current) VfIconButton(VfIcons.Menu, "Menüyü aç", onOpenDrawer)
++        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++            if (!LocalWideLayout.current) VfIconButton(VfIcons.Menu, "Menüyü aç", onOpenDrawer, size = 38.dp, iconSize = 18.dp)
+             AddressField(ui, settings, vm, webView, Modifier.weight(1f)) { focus.clearFocus(); vm.scan() }
+             Box(
+-                Modifier.size(44.dp).shadow(4.dp, RoundedCornerShape(12.dp), ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.45f))
++                Modifier.size(38.dp).shadow(4.dp, RoundedCornerShape(12.dp), ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.45f))
+                     .clip(RoundedCornerShape(12.dp)).background(Vf.Surface).clickable(role = Role.Button, onClickLabel = "Sekmeler", onClick = onOpenDrawer)
+                     .semantics { contentDescription = "$tabCount sekme" },
+                 contentAlignment = Alignment.Center,
+             ) {
+-                Box(Modifier.size(22.dp).border(2.dp, Vf.Text, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+-                    Text("$tabCount", color = Vf.Text, fontSize = 11.sp, fontWeight = FontWeight.Bold)
++                Box(Modifier.size(20.dp).border(2.dp, Vf.Sky, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
++                    Text("$tabCount", color = Vf.Sky, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                 }
+             }
+         }
+@@ -212,29 +213,36 @@ private fun BatchWebView(vm: MainViewModel) {
+ private fun AddressField(ui: UiState, settings: AppSettings, vm: MainViewModel, webView: WebView?, modifier: Modifier, onGo: () -> Unit) {
+     var menu by remember { mutableStateOf(false) }
+     var focused by remember { mutableStateOf(false) }
++    // Kapalıyken yalnızca alan adı (ör. animecix.tv) görünür; dokununca tam adres düzenlenir.
++    val host = remember(ui.address) { runCatching { java.net.URI(ui.address).host?.removePrefix("www.") }.getOrNull() }
++    val secure = ui.address.startsWith("https://")
++    val shape = RoundedCornerShape(19.dp)
+     Row(
+-        modifier.height(44.dp).clip(RoundedCornerShape(12.dp)).background(Vf.Surface).padding(start = 12.dp),
++        modifier.height(38.dp).clip(shape).background(Vf.Surface)
++            .border(1.dp, if (focused) Vf.Accent else Vf.Line, shape).padding(start = 12.dp),
+         verticalAlignment = Alignment.CenterVertically,
+     ) {
+-        Icon(VfIcons.Lock, null, tint = Vf.Muted, modifier = Modifier.size(16.dp))
++        Icon(VfIcons.Lock, if (secure) "Güvenli bağlantı" else null, tint = if (secure) Vf.Teal else Vf.Muted, modifier = Modifier.size(14.dp))
+         Spacer(Modifier.width(8.dp))
+         Box(Modifier.weight(1f)) {
+-            if (ui.address.isEmpty()) Text("Adres, video bağlantısı ya da arama", color = Vf.Muted, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
++            if (ui.address.isEmpty()) Text("Ara ya da adres yaz", color = Vf.Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+             BasicTextField(
+-                value = ui.address, onValueChange = vm::onAddressChange, singleLine = true,
+-                textStyle = TextStyle(color = Vf.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium),
++                value = if (focused || host == null) ui.address else host, onValueChange = { if (focused) vm.onAddressChange(it) }, singleLine = true,
++                textStyle = TextStyle(color = Vf.Text, fontSize = 14.sp, fontWeight = if (focused) FontWeight.Normal else FontWeight.Medium),
+                 cursorBrush = SolidColor(Vf.AccentText),
+                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                 keyboardActions = KeyboardActions(onGo = { onGo() }),
+                 modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.semantics { contentDescription = "Adres" },
+             )
+         }
+-        // Adres çubuğuna dokununca: yazılanı tek dokunuşla silen ✕
++        // Adres çubuğuna dokununca: yazılanı tek dokunuşla silen ✕; değilken sayfayı yenile
+         if (focused && ui.address.isNotEmpty()) {
+-            VfIconButton(VfIcons.Close, "Adresi temizle", { vm.onAddressChange("") }, bg = Color.Transparent, tint = Vf.Muted, size = 40.dp, iconSize = 16.dp)
++            VfIconButton(VfIcons.Close, "Adresi temizle", { vm.onAddressChange("") }, bg = Color.Transparent, tint = Vf.Muted, size = 34.dp, iconSize = 14.dp)
++        } else if (webView != null) {
++            VfIconButton(VfIcons.Reload, "Sayfayı yenile", { webView.reload() }, bg = Color.Transparent, tint = Vf.Muted, size = 34.dp, iconSize = 15.dp)
+         }
+         Box {
+-            VfIconButton(Icons.Filled.MoreVert, "Sayfa seçenekleri", { menu = true }, bg = Color.Transparent, tint = Vf.Muted, size = 40.dp)
++            VfIconButton(Icons.Filled.MoreVert, "Sayfa seçenekleri", { menu = true }, bg = Color.Transparent, tint = Vf.Muted, size = 34.dp, iconSize = 18.dp)
+             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                 val url = ui.browserUrl
+                 DropdownMenuItem(text = { Text("Tara / git") }, onClick = { menu = false; onGo() })
+@@ -275,7 +283,7 @@ private fun FoundSheet(ui: UiState, vm: MainViewModel, activeDownloads: Int, tot
+         Box(
+             Modifier.fillMaxWidth().height(22.dp).clickable(role = Role.Button, onClickLabel = if (expanded) "Paneli daralt" else "Paneli genişlet") { expanded = !expanded },
+             contentAlignment = Alignment.Center,
+-        ) { Box(Modifier.width(40.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Vf.LineStrong)) }
++        ) { Box(Modifier.width(40.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Brush.horizontalGradient(listOf(Vf.Accent, Vf.Orange)))) }
+ 
+         if (activeDownloads > 0) {
+             Row(
+@@ -319,7 +327,8 @@ private fun FoundSheet(ui: UiState, vm: MainViewModel, activeDownloads: Int, tot
+             best?.let { BestRow(it, labels[it.id] ?: Labels.quality(it), onOpen = { vm.openOptions(it.id) }, onDownload = { vm.quickDownload(it.id) }) }
+             if (rest.isNotEmpty()) {
+                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                    rest.take(3).forEach { c -> QualityTile(c, labels[c.id] ?: Labels.quality(c), Modifier.weight(1f)) { vm.openOptions(c.id) } }
++                    val tones = listOf(Vf.Sky, Vf.Amber, Vf.Violet)
++                    rest.take(3).forEachIndexed { i, c -> QualityTile(c, labels[c.id] ?: Labels.quality(c), Modifier.weight(1f), if (c.audioOnly) Vf.Teal else tones[i]) { vm.openOptions(c.id) } }
+                     repeat(3 - rest.take(3).size) { Spacer(Modifier.weight(1f)) }
+                 }
+             }
+@@ -349,7 +358,7 @@ private fun BestRow(c: MediaCandidate, label: String, onOpen: () -> Unit, onDown
+             .clickable(role = Role.Button, onClickLabel = "Seçenekler", onClick = onOpen).padding(12.dp),
+         verticalAlignment = Alignment.CenterVertically,
+     ) {
+-        Text(label, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Vf.Text, modifier = Modifier.width(68.dp), maxLines = 1)
++        Text(label, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Vf.AccentText, modifier = Modifier.width(68.dp), maxLines = 1)
+         Column(Modifier.weight(1f).padding(end = 8.dp)) {
+             Text("En iyi kalite · ${Labels.format(c)}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+             Text(sizeAndExtras(c), fontSize = 12.sp, color = Vf.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+@@ -359,13 +368,13 @@ private fun BestRow(c: MediaCandidate, label: String, onOpen: () -> Unit, onDown
+ }
+ 
+ @Composable
+-private fun QualityTile(c: MediaCandidate, label: String, modifier: Modifier, onClick: () -> Unit) {
++private fun QualityTile(c: MediaCandidate, label: String, modifier: Modifier, tone: Color, onClick: () -> Unit) {
+     Column(
+-        modifier.clip(RoundedCornerShape(12.dp)).border(1.dp, Vf.Line, RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick)
++        modifier.clip(RoundedCornerShape(12.dp)).background(tone.copy(alpha = 0.10f)).border(1.dp, tone.copy(alpha = 0.45f), RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick)
+             .heightIn(min = 54.dp).padding(vertical = 8.dp, horizontal = 6.dp),
+         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+     ) {
+-        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Vf.Text, maxLines = 1)
++        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = tone, maxLines = 1)
+         Text(c.sizeBytes?.let { Format.bytes(it) } ?: Labels.format(c), fontSize = 11.sp, color = Vf.Muted, maxLines = 1)
+     }
+ }
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Components.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Components.kt
+index e2c0b45..450edb9 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Components.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Components.kt
+@@ -37,7 +37,9 @@ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+ import androidx.compose.ui.draw.shadow
++import androidx.compose.ui.graphics.Brush
+ import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.SolidColor
+ import androidx.compose.ui.graphics.Shape
+ import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.graphics.vector.ImageVector
+@@ -76,7 +78,11 @@ fun VfButton(
+     val pressed by src.collectIsPressedAsState()
+     val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(160, easing = VfEase), label = "press")
+     val elev by animateDpAsState(if (pressed || kind == BtnKind.Ghost || kind == BtnKind.Outline) 1.dp else 6.dp, tween(VfMotionMs, easing = VfEase), label = "elev")
+-    val bg = when (kind) { BtnKind.Primary -> Vf.Accent; BtnKind.Secondary -> Vf.Surface2; else -> Color.Transparent }
++    val bg: Brush = when (kind) {
++        BtnKind.Primary -> Brush.horizontalGradient(listOf(Color(0xFFF0284F), Color(0xFFC8103E)))
++        BtnKind.Secondary -> SolidColor(Vf.Surface2)
++        else -> SolidColor(Color.Transparent)
++    }
+     val fg = when (kind) { BtnKind.Primary -> Color.White; BtnKind.Ghost -> Vf.AccentText; else -> Vf.Text }
+     Box(
+         modifier
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/DownloadsScreen.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/DownloadsScreen.kt
+index c30cdc8..6020b5a 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/DownloadsScreen.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/DownloadsScreen.kt
+@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Brush
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.semantics.Role
+ import androidx.compose.ui.semantics.contentDescription
+@@ -109,10 +110,10 @@ fun DownloadsScreen(
+                 Sparkline(history, Modifier.width(76.dp).height(40.dp))
+             }
+             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                StatTile("${active.size}", "Aktif", Modifier.weight(1f))
+-                StatTile("${waiting.size}", "Sırada", Modifier.weight(1f))
+-                StatTile(if (active.isEmpty()) "0" else "$connections", "Bağlantı", Modifier.weight(1f))
+-                StatTile(eta, "Kalan", Modifier.weight(1f))
++                StatTile("${active.size}", "Aktif", Modifier.weight(1f), Vf.AccentText)
++                StatTile("${waiting.size}", "Sırada", Modifier.weight(1f), Vf.Amber)
++                StatTile(if (active.isEmpty()) "0" else "$connections", "Bağlantı", Modifier.weight(1f), Vf.Sky)
++                StatTile(eta, "Kalan", Modifier.weight(1f), Vf.Violet)
+             }
+         }
+ 
+@@ -169,9 +170,9 @@ fun DownloadsScreen(
+ }
+ 
+ @Composable
+-private fun StatTile(value: String, label: String, modifier: Modifier) {
+-    Column(modifier.clip(RoundedCornerShape(10.dp)).background(Vf.Surface2).padding(horizontal = 8.dp, vertical = 8.dp)) {
+-        Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
++private fun StatTile(value: String, label: String, modifier: Modifier, color: Color) {
++    Column(modifier.clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 8.dp)) {
++        Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+         Text(label, fontSize = 11.sp, color = Vf.Muted)
+     }
+ }
+@@ -184,7 +185,7 @@ private fun Sparkline(values: List<Long>, modifier: Modifier) {
+     Row(modifier.semantics { contentDescription = "Son saniyelerin hız grafiği" }, horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
+         padded.forEachIndexed { i, v ->
+             val h by animateFloatAsState((v.toFloat() / max).coerceIn(0.08f, 1f), tween(VfMotionMs, easing = VfEase), label = "bar")
+-            val c = when { i >= 10 -> Vf.AccentText; i >= 7 -> Vf.Accent; i >= 4 -> Color(0xFF9F1239); else -> Vf.LineStrong }
++            val c = when { i >= 10 -> Vf.Orange; i >= 7 -> Vf.AccentText; i >= 4 -> Vf.Accent; else -> Vf.Violet.copy(alpha = 0.5f) }
+             Box(Modifier.weight(1f).fillMaxHeight(h).clip(RoundedCornerShape(2.dp)).background(c))
+         }
+     }
+@@ -228,7 +229,12 @@ private fun JobCard(
+             Box(
+                 Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Vf.Line)
+                     .semantics { contentDescription = "İlerleme " + (j.fraction?.let { "yüzde ${(it * 100).toInt()}" } ?: "belirsiz") },
+-            ) { Box(Modifier.fillMaxWidth(f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(if (j.state == JobState.Paused) Vf.LineStrong else Vf.Accent)) }
++            ) {
++                Box(
++                    Modifier.fillMaxWidth(f).fillMaxHeight().clip(RoundedCornerShape(4.dp))
++                        .background(if (j.state == JobState.Paused) Brush.horizontalGradient(listOf(Vf.LineStrong, Vf.LineStrong)) else Brush.horizontalGradient(listOf(Vf.Accent, Vf.Orange))),
++                )
++            }
+             Row {
+                 Text(
+                     Format.bytes(j.downloadedBytes) + (j.totalBytes?.let { " / " + Format.bytes(it) } ?: "") + (j.fraction?.let { " · %${(it * 100).toInt()}" } ?: ""),
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Drawer.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Drawer.kt
+index 2793993..2511214 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Drawer.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Drawer.kt
+@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Brush
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.vector.ImageVector
+ import androidx.compose.ui.semantics.Role
+@@ -63,7 +64,7 @@ fun DrawerContent(
+             .statusBarsPadding().navigationBarsPadding(),
+     ) {
+         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+-            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Vf.Accent), contentAlignment = Alignment.Center) {
++            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(listOf(Vf.Accent, Vf.Orange))), contentAlignment = Alignment.Center) {
+                 Icon(VfIcons.Download, null, tint = Color.White, modifier = Modifier.size(20.dp))
+             }
+             Column(Modifier.weight(1f).padding(start = 12.dp)) {
+@@ -75,12 +76,12 @@ fun DrawerContent(
+ 
+         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+             Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+-                DrawerItem(VfIcons.Globe, "Tarayıcı", current == Tab.Find) { onSelect(Tab.Find) }
+-                DrawerItem(VfIcons.Download, "İndirmeler", current == Tab.Queue, badge = activeDownloads.takeIf { it > 0 }) { onSelect(Tab.Queue) }
+-                DrawerItem(VfIcons.Folder, "Dosyalarım", current == Tab.Files) { onSelect(Tab.Files) }
+-                DrawerItem(VfIcons.Lock, "Kasa", current == Tab.Vault) { onSelect(Tab.Vault) }
+-                DrawerItem(VfIcons.Bookmark, "Yer imleri", current == Tab.Bookmarks) { onSelect(Tab.Bookmarks) }
+-                DrawerItem(VfIcons.History, "Geçmiş", current == Tab.History) { onSelect(Tab.History) }
++                DrawerItem(VfIcons.Globe, "Tarayıcı", current == Tab.Find, tint = Vf.Sky) { onSelect(Tab.Find) }
++                DrawerItem(VfIcons.Download, "İndirmeler", current == Tab.Queue, tint = Vf.AccentText, badge = activeDownloads.takeIf { it > 0 }) { onSelect(Tab.Queue) }
++                DrawerItem(VfIcons.Folder, "Dosyalarım", current == Tab.Files, tint = Vf.Amber) { onSelect(Tab.Files) }
++                DrawerItem(VfIcons.Lock, "Kasa", current == Tab.Vault, tint = Vf.Violet) { onSelect(Tab.Vault) }
++                DrawerItem(VfIcons.Bookmark, "Yer imleri", current == Tab.Bookmarks, tint = Vf.Teal) { onSelect(Tab.Bookmarks) }
++                DrawerItem(VfIcons.History, "Geçmiş", current == Tab.History, tint = Vf.Orange) { onSelect(Tab.History) }
+             }
+ 
+             Text("AÇIK SEKMELER", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = Vf.Muted,
+@@ -116,13 +117,13 @@ fun DrawerContent(
+ 
+         Box(Modifier.fillMaxWidth().height(1.dp).background(Vf.Line))
+         Column(Modifier.padding(10.dp)) {
+-            DrawerItem(VfIcons.Settings, "Ayarlar", false, onClick = onSettings)
++            DrawerItem(VfIcons.Settings, "Ayarlar", false, tint = Vf.TextSoft, onClick = onSettings)
+             if (freeBytes != null && totalBytes != null && totalBytes > 0) {
+                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                     Row { Text("Depolama", fontSize = 12.sp, color = Vf.Muted, modifier = Modifier.weight(1f)); Text("${Format.bytes(freeBytes)} boş", fontSize = 12.sp, color = Vf.Muted) }
+                     Spacer(Modifier.height(6.dp))
+                     Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Vf.Line)) {
+-                        Box(Modifier.fillMaxWidth(((totalBytes - freeBytes).toFloat() / totalBytes).coerceIn(0f, 1f)).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Vf.AccentText))
++                        Box(Modifier.fillMaxWidth(((totalBytes - freeBytes).toFloat() / totalBytes).coerceIn(0f, 1f)).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Brush.horizontalGradient(listOf(Vf.Teal, Vf.Sky))))
+                     }
+                 }
+             }
+@@ -131,16 +132,19 @@ fun DrawerContent(
+ }
+ 
+ @Composable
+-private fun DrawerItem(icon: ImageVector, label: String, selected: Boolean, badge: Int? = null, onClick: () -> Unit) {
++private fun DrawerItem(icon: ImageVector, label: String, selected: Boolean, tint: Color = Vf.Text, badge: Int? = null, onClick: () -> Unit) {
+     Row(
+         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (selected) Vf.AccentSoft else Color.Transparent)
+             .semantics { this.selected = selected }
+             .clickable(role = Role.Tab, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 12.dp),
+         verticalAlignment = Alignment.CenterVertically,
+     ) {
+-        Icon(icon, null, tint = if (selected) Vf.AccentSoftText else Vf.Text, modifier = Modifier.size(20.dp))
++        // Her bölümün kendi rengi: ikon renkli bir kutucuk içinde
++        Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = if (selected) 0.28f else 0.14f)), contentAlignment = Alignment.Center) {
++            Icon(icon, null, tint = tint, modifier = Modifier.size(18.dp))
++        }
+         Text(label, color = if (selected) Vf.AccentSoftText else Vf.Text, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+-            modifier = Modifier.weight(1f).padding(start = 14.dp))
++            modifier = Modifier.weight(1f).padding(start = 12.dp))
+         badge?.let { CountBadge(it) }
+     }
+ }
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Theme.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Theme.kt
+index 7787025..ca53cac 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Theme.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Theme.kt
+@@ -27,6 +27,12 @@ object Vf {
+     val AccentText = Color(0xFFFB7185)  // koyu zemin üzerinde yazı/ikon
+     val AccentSoft = Color(0xFF2A1219)  // seçili satır zemini
+     val AccentSoftText = Color(0xFFFDA4AF)
++    // İkincil renkler: bölümleri ve sayıları ayırt etmek için (koyu zeminde 4,5:1 üstü)
++    val Sky = Color(0xFF38BDF8)
++    val Teal = Color(0xFF2DD4BF)
++    val Amber = Color(0xFFFBBF24)
++    val Violet = Color(0xFFA78BFA)
++    val Orange = Color(0xFFFB923C)
+     val Ok = Color(0xFF86EFAC)
+     val Warn = Color(0xFFFDBA74)
+     val Error = Color(0xFFFCA5A5)
+-- 
+2.43.0
+

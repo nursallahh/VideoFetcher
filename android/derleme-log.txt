@@ -1,0 +1,56 @@
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preLiteDebugBuild UP-TO-DATE
+> Task :app:mergeLiteDebugNativeDebugMetadata NO-SOURCE
+> Task :core:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :core:compileKotlin UP-TO-DATE
+> Task :core:compileJava NO-SOURCE
+> Task :core:processResources NO-SOURCE
+> Task :core:classes UP-TO-DATE
+> Task :core:jar UP-TO-DATE
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:generateLiteDebugBuildConfig UP-TO-DATE
+> Task :app:checkLiteDebugAarMetadata UP-TO-DATE
+> Task :app:generateLiteDebugResValues UP-TO-DATE
+> Task :app:mapLiteDebugSourceSetPaths UP-TO-DATE
+> Task :app:generateLiteDebugResources UP-TO-DATE
+> Task :app:mergeLiteDebugResources UP-TO-DATE
+> Task :app:packageLiteDebugResources UP-TO-DATE
+> Task :app:parseLiteDebugLocalResources UP-TO-DATE
+> Task :app:createLiteDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksLiteDebug UP-TO-DATE
+> Task :app:processLiteDebugMainManifest UP-TO-DATE
+> Task :app:processLiteDebugManifest UP-TO-DATE
+> Task :app:processLiteDebugManifestForPackage UP-TO-DATE
+> Task :app:processLiteDebugResources UP-TO-DATE
+> Task :app:javaPreCompileLiteDebug UP-TO-DATE
+> Task :app:mergeLiteDebugShaders UP-TO-DATE
+> Task :app:compileLiteDebugShaders NO-SOURCE
+> Task :app:generateLiteDebugAssets UP-TO-DATE
+> Task :app:mergeLiteDebugAssets UP-TO-DATE
+> Task :app:compressLiteDebugAssets UP-TO-DATE
+> Task :app:checkLiteDebugDuplicateClasses UP-TO-DATE
+> Task :app:desugarLiteDebugFileDependencies UP-TO-DATE
+> Task :app:mergeExtDexLiteDebug UP-TO-DATE
+> Task :app:mergeLibDexLiteDebug UP-TO-DATE
+> Task :app:mergeLiteDebugJniLibFolders UP-TO-DATE
+> Task :app:mergeLiteDebugNativeLibs UP-TO-DATE
+> Task :app:stripLiteDebugDebugSymbols UP-TO-DATE
+> Task :app:validateSigningLiteDebug UP-TO-DATE
+> Task :app:writeLiteDebugAppMetadata UP-TO-DATE
+> Task :app:writeLiteDebugSigningConfigVersions UP-TO-DATE
+
+> Task :app:compileLiteDebugKotlin
+w: file:///C:/Users/nursallah/Desktop/videofetcher%20android/VideoFetcher/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/media/Media3VideoProcessor.kt:75:55 'constructor(p0: EditedMediaItem, vararg p1: EditedMediaItem): EditedMediaItemSequence' is deprecated. Deprecated in Java.
+
+> Task :app:compileLiteDebugJavaWithJavac
+> Task :app:dexBuilderLiteDebug
+> Task :app:mergeLiteDebugGlobalSynthetics
+> Task :app:processLiteDebugJavaRes
+> Task :app:mergeProjectDexLiteDebug
+> Task :app:mergeLiteDebugJavaResource
+> Task :app:packageLiteDebug
+> Task :app:createLiteDebugApkListingFileRedirect
+> Task :app:assembleLiteDebug
+
+BUILD SUCCESSFUL in 33s
+39 actionable tasks: 9 executed, 30 up-to-date

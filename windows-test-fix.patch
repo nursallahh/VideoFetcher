@@ -1,0 +1,67 @@
+From ed76d0330c7e8552ea3da190e1b65ce8f2b7314b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 23:08:37 +0300
+Subject: [PATCH] core tests: generate fMP4/DASH fixtures with relative paths
+ (Windows ffmpeg)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01U7M1DnBGSVjByQfwqcJKnF
+---
+ .../nursallahh/videofetcher/core/TestSupport.kt      | 12 +++++++-----
+ 1 file changed, 7 insertions(+), 5 deletions(-)
+
+diff --git a/android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/TestSupport.kt b/android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/TestSupport.kt
+index 85efef3..5826bd3 100644
+--- a/android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/TestSupport.kt
++++ b/android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/TestSupport.kt
+@@ -143,7 +143,7 @@ object Fixtures {
+     val root: File by lazy { File(System.getProperty("java.io.tmpdir"), "vf-fixtures").apply { build(this) } }
+ 
+     private fun build(r: File) {
+-        if (File(r, ".ok2").exists()) return
++        if (File(r, ".ok3").exists()) return
+         r.deleteRecursively(); r.mkdirs()
+         val media = File(r, "media").apply { mkdirs() }
+         // 9 MB rastgele gövde + ftyp başlığı: paralel range yolunu ve SHA eşitliğini sınamak için
+@@ -152,7 +152,7 @@ object Fixtures {
+         byteArrayOf(0, 0, 0, 0x18, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte()).copyInto(big)
+         File(media, "big.mp4").writeBytes(big)
+         File(media, "big_disguised.php").writeBytes(big)
+-        if (!Ffmpeg.available) { File(r, ".ok2").writeText("noffmpeg"); return }
++        if (!Ffmpeg.available) { File(r, ".ok3").writeText("noffmpeg"); return }
+         // Gerçek 12 sn H.264 + AAC MP4
+         Ffmpeg.run("-f", "lavfi", "-i", "testsrc=size=640x360:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+             "-t", "12", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "50", "-c:a", "aac", "-b:a", "96k", File(media, "sample.mp4").path)
+@@ -179,8 +179,10 @@ object Fixtures {
+         }
+         // HLS fMP4
+         val fmp4 = File(r, "hlsfmp4").apply { mkdirs() }
++        // Göreli adlar + çalışma klasörü: Windows'ta ffmpeg'in hls(fmp4)/dash muxer'ları ters bölü ayraçlı
++        // mutlak yolda init/segment dosyalarını manifestin yanına değil başka yere yazabiliyor.
+         Ffmpeg.run("-i", src, "-c", "copy", "-f", "hls", "-hls_time", "2", "-hls_list_size", "0", "-hls_segment_type", "fmp4",
+-            "-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename", File(fmp4, "s%03d.m4s").path, File(fmp4, "index.m3u8").path)
++            "-hls_fmp4_init_filename", "init.mp4", "-hls_segment_filename", "s%03d.m4s", "index.m3u8", dir = fmp4)
+         // HLS tek dosya + BYTERANGE
+         val br = File(r, "hlsbyterange").apply { mkdirs() }
+         Ffmpeg.run("-i", src, "-c", "copy", "-f", "hls", "-hls_time", "2", "-hls_list_size", "0", "-hls_flags", "single_file", File(br, "index.m3u8").path)
+@@ -211,7 +213,7 @@ object Fixtures {
+             "dashlist" to listOf("-use_template", "0"),
+         )) {
+             val d = File(r, name).apply { mkdirs() }
+-            Ffmpeg.run(*(listOf("-i", src, "-map", "0:v", "-map", "0:a", "-c", "copy", "-f", "dash", "-seg_duration", "2") + extra + listOf(File(d, "manifest.mpd").path)).toTypedArray())
++            Ffmpeg.run(*(listOf("-i", src, "-map", "0:v", "-map", "0:a", "-c", "copy", "-f", "dash", "-seg_duration", "2") + extra + listOf("manifest.mpd")).toTypedArray(), dir = d)
+         }
+         // F4: WebVTT segmentli HLS altyazısı + master
+         val subs = File(r, "hlssubs").apply { mkdirs() }
+@@ -219,7 +221,7 @@ object Fixtures {
+         File(subs, "s1.vtt").writeText("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:1440000,LOCAL:00:00:00.000\n\n00:00:00.500 --> 00:00:01.500\nÜçüncü\n")
+         File(subs, "tr.m3u8").writeText("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\ns0.vtt\n#EXTINF:6,\ns1.vtt\n#EXT-X-ENDLIST\n")
+         File(r, "hls/master_subs.m3u8").writeText(File(r, "hls/master.m3u8").readText().replace("#EXT-X-STREAM-INF:", "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Türkçe\",LANGUAGE=\"tr\",URI=\"../hlssubs/tr.m3u8\"\n#EXT-X-STREAM-INF:"))
+-        File(r, ".ok2").writeText("ok")
++        File(r, ".ok3").writeText("ok")
+     }
+ }
+ 
+-- 
+2.43.0
+

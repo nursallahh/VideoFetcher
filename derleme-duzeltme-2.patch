@@ -1,0 +1,36 @@
+From 5bd6a86347fb77f548c6be10c30427f7907dbbd1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 23:20:15 +0300
+Subject: [PATCH] app: drop no-op distinctUntilChanged on StateFlow (deprecated
+ as error)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01U7M1DnBGSVjByQfwqcJKnF
+---
+ .../nursallahh/videofetcher/download/DownloadCoordinator.kt    | 3 +--
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/download/DownloadCoordinator.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/download/DownloadCoordinator.kt
+index ccc8806..11bbc58 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/download/DownloadCoordinator.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/download/DownloadCoordinator.kt
+@@ -28,7 +28,6 @@ import kotlinx.coroutines.channels.Channel
+ import kotlinx.coroutines.flow.MutableStateFlow
+ import kotlinx.coroutines.flow.StateFlow
+ import kotlinx.coroutines.flow.asStateFlow
+-import kotlinx.coroutines.flow.distinctUntilChanged
+ import kotlinx.coroutines.launch
+ import java.io.File
+ 
+@@ -66,7 +65,7 @@ class DownloadCoordinator(
+         publish(persist = true)
+         scope.launch { for (k in kicks) schedule() }
+         scope.launch {
+-            network.state.distinctUntilChanged().collect { st ->
++            network.state.collect { st ->
+                 if (st.connected && settings.settings.value.autoRetryOnNetwork && queue.requeueNetworkFailures() > 0) publish(true)
+                 if (settings.settings.value.wifiOnly && !st.unmetered) pauseRunningForWifi()
+                 kick()
+-- 
+2.43.0
+

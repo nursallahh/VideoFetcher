@@ -1,0 +1,3104 @@
+From 55218901bd396fab1ccc4e9fb32ce3cd00fbaacf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 00:00:45 +0300
+Subject: [PATCH] =?UTF-8?q?android=200.3:=20UI=20A=20"K=C4=B1z=C4=B1l=20Sa?=
+ =?UTF-8?q?hne",=2016=E2=80=9332=20ba=C4=9Flant=C4=B1l=C4=B1=20indirme,=20?=
+ =?UTF-8?q?anla=C5=9F=C4=B1l=C4=B1r=20adlar?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Sol menü (açılır/kapanır), tam ekran tarayıcı, alttan kayan "N video bulundu" paneli
+- İndirme seçimi oynatıcı düzeninde: kalite menüsü, kırpma çubuğu, altyazı/görüntü/kayıt çipleri
+- Yönetim paneli: toplam hız, hız grafiği, bağlantı/kalan süre, Aktif/Sırada/Biten
+- Durum çubuğu payının iki kez uygulanmasından gelen üst boşluk giderildi
+- AdaptiveGate 4…32 (16'dan başlar); büyük parçalar artık artışı engellemiyor
+- core/util/Labels: "1080p · MP4", Yüksek/Orta/Düşük, "Türkçe" altyazı
+- Yumuşak geçişler ve hafif düğme gölgeleri; core testleri 63/63
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01U7M1DnBGSVjByQfwqcJKnF
+---
+ android/app/build.gradle.kts                  |   6 +-
+ .../nursallahh/videofetcher/MainActivity.kt   | 160 ++++++---
+ .../videofetcher/VideoFetcherApp.kt           |   3 +
+ .../videofetcher/ui/BrowserScreen.kt          | 327 ++++++++++++++++++
+ .../nursallahh/videofetcher/ui/Components.kt  | 225 ++++++++++--
+ .../videofetcher/ui/DownloadOptionsScreen.kt  | 243 +++++++++++++
+ .../videofetcher/ui/DownloadsScreen.kt        | 279 +++++++++++++++
+ .../nursallahh/videofetcher/ui/Drawer.kt      | 144 ++++++++
+ .../nursallahh/videofetcher/ui/FilesScreen.kt | 110 ++++--
+ .../nursallahh/videofetcher/ui/FindScreen.kt  | 261 --------------
+ .../videofetcher/ui/MainViewModel.kt          |  46 ++-
+ .../videofetcher/ui/OptionsScreen.kt          | 158 ---------
+ .../nursallahh/videofetcher/ui/QueueScreen.kt | 146 --------
+ .../videofetcher/ui/SettingsScreen.kt         |  32 +-
+ .../nursallahh/videofetcher/ui/Theme.kt       |  58 ++--
+ .../nursallahh/videofetcher/ui/VfIcons.kt     |  47 +++
+ .../app/src/main/res/values-night/colors.xml  |   2 +-
+ android/app/src/main/res/values/colors.xml    |   2 +-
+ android/app/src/main/res/values/themes.xml    |   2 +-
+ .../core/download/AdaptiveGate.kt             |  10 +-
+ .../core/download/HlsSegmentDownloader.kt     |   2 +-
+ .../core/download/RangeDownloader.kt          |   2 +-
+ .../videofetcher/core/store/Stores.kt         |   4 +-
+ .../videofetcher/core/util/Labels.kt          |  73 ++++
+ .../core/DownloadIntegrationTests.kt          |   2 +-
+ .../videofetcher/core/FeatureTests.kt         |   8 +-
+ .../videofetcher/core/LabelAndSpeedTests.kt   |  47 +++
+ android/docs/05-surum-0.3-ui-a-ve-hiz.md      |  29 ++
+ android/docs/test-output-core.txt             | 106 +++---
+ 29 files changed, 1762 insertions(+), 772 deletions(-)
+ create mode 100644 android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/BrowserScreen.kt
+ create mode 100644 android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/DownloadOptionsScreen.kt
+ create mode 100644 android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/DownloadsScreen.kt
+ create mode 100644 android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Drawer.kt
+ delete mode 100644 android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/FindScreen.kt
+ delete mode 100644 android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/OptionsScreen.kt
+ delete mode 100644 android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/QueueScreen.kt
+ create mode 100644 android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/VfIcons.kt
+ create mode 100644 android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/util/Labels.kt
+ create mode 100644 android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/LabelAndSpeedTests.kt
+ create mode 100644 android/docs/05-surum-0.3-ui-a-ve-hiz.md
+
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index 522b271..42ab563 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -12,8 +12,8 @@ android {
+         applicationId = "io.github.nursallahh.videofetcher"
+         minSdk = 26
+         targetSdk = 35
+-        versionCode = 2
+-        versionName = "0.2.0-android"
++        versionCode = 3
++        versionName = "0.3.0-android"
+     }
+ 
+     // F11: "lite" (varsayılan, MIT, Play uyumlu) yt-dlp içermez. "full" youtubedl-android (GPL-3.0) ekler;
+@@ -44,7 +44,7 @@ android {
+         targetCompatibility = JavaVersion.VERSION_17
+     }
+     kotlinOptions { jvmTarget = "17" }
+-    buildFeatures { compose = true }
++    buildFeatures { compose = true; buildConfig = true }
+     packaging {
+         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+         jniLibs.useLegacyPackaging = true // youtubedl-android (full) yerel ikilileri dosya sistemine açılmalı
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/MainActivity.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/MainActivity.kt
+index 11131b5..52b074e 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/MainActivity.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/MainActivity.kt
+@@ -8,44 +8,62 @@ import android.net.Uri
+ import android.os.Build
+ import android.os.Bundle
+ import androidx.activity.ComponentActivity
++import androidx.activity.SystemBarStyle
+ import androidx.activity.compose.BackHandler
+ import androidx.activity.compose.setContent
+ import androidx.activity.enableEdgeToEdge
+ import androidx.activity.result.contract.ActivityResultContracts
+ import androidx.activity.viewModels
++import androidx.compose.animation.AnimatedContent
++import androidx.compose.animation.AnimatedVisibility
++import androidx.compose.animation.core.tween
++import androidx.compose.animation.fadeIn
++import androidx.compose.animation.fadeOut
++import androidx.compose.animation.slideInHorizontally
++import androidx.compose.animation.slideOutHorizontally
++import androidx.compose.animation.togetherWith
++import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.WindowInsets
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.foundation.layout.padding
+-import androidx.compose.material.icons.Icons
+-import androidx.compose.material.icons.automirrored.filled.List
+-import androidx.compose.material.icons.filled.Done
+-import androidx.compose.material.icons.filled.Search
+-import androidx.compose.material3.Badge
+-import androidx.compose.material3.BadgedBox
+-import androidx.compose.material3.Icon
+-import androidx.compose.material3.NavigationBar
+-import androidx.compose.material3.NavigationBarItem
+-import androidx.compose.material3.Scaffold
++import androidx.compose.foundation.layout.safeDrawing
++import androidx.compose.foundation.layout.windowInsetsPadding
++import androidx.compose.material3.DrawerValue
++import androidx.compose.material3.ModalNavigationDrawer
++import androidx.compose.material3.Snackbar
+ import androidx.compose.material3.SnackbarHost
+ import androidx.compose.material3.SnackbarHostState
+ import androidx.compose.material3.Text
++import androidx.compose.material3.rememberDrawerState
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.unit.dp
+ import androidx.core.content.ContextCompat
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import io.github.nursallahh.videofetcher.core.model.JobState
++import io.github.nursallahh.videofetcher.ui.BrowserScreen
++import io.github.nursallahh.videofetcher.ui.DownloadOptionsScreen
++import io.github.nursallahh.videofetcher.ui.DownloadsScreen
++import io.github.nursallahh.videofetcher.ui.DrawerContent
+ import io.github.nursallahh.videofetcher.ui.FilesScreen
+-import io.github.nursallahh.videofetcher.ui.FindScreen
+ import io.github.nursallahh.videofetcher.ui.MainViewModel
+-import io.github.nursallahh.videofetcher.ui.OptionsScreen
+ import io.github.nursallahh.videofetcher.ui.Overlay
+-import io.github.nursallahh.videofetcher.ui.QueueScreen
++import io.github.nursallahh.videofetcher.ui.PagesScreen
+ import io.github.nursallahh.videofetcher.ui.SettingsScreen
+ import io.github.nursallahh.videofetcher.ui.Tab
++import io.github.nursallahh.videofetcher.ui.Vf
++import io.github.nursallahh.videofetcher.ui.VfEase
+ import io.github.nursallahh.videofetcher.ui.VideoFetcherTheme
++import kotlinx.coroutines.launch
+ 
+-/** UI B "Kontrol": alt gezinme (Bul / Sıra / Dosyalar) + Seçenekler ve Ayarlar katmanları. */
++/** UI A "Kızıl Sahne": sol menü (A2), tam ekran tarayıcı (A1), indirme seçimi (A3), yönetim paneli (A4). */
+ class MainActivity : ComponentActivity() {
+     private val vm: MainViewModel by viewModels()
+ 
+@@ -65,7 +83,11 @@ class MainActivity : ComponentActivity() {
+     }
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+-        enableEdgeToEdge()
++        // Uygulama her zaman koyu: sistem açık temadayken de durum çubuğu ikonları açık renk olsun.
++        enableEdgeToEdge(
++            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
++            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
++        )
+         super.onCreate(savedInstanceState)
+         if (savedInstanceState == null) handleIntent(intent)
+         setContent {
+@@ -74,38 +96,88 @@ class MainActivity : ComponentActivity() {
+                 val jobs by vm.jobs.collectAsStateWithLifecycle()
+                 val settings by vm.settings.collectAsStateWithLifecycle()
+                 val browserVersion by vm.browserVersion.collectAsStateWithLifecycle()
++                val speeds by vm.speeds.collectAsStateWithLifecycle()
++                val history by vm.speedHistory.collectAsStateWithLifecycle()
+                 val snackbar = remember { SnackbarHostState() }
++                val drawer = rememberDrawerState(DrawerValue.Closed)
++                val scope = rememberCoroutineScope()
++                val openDrawer: () -> Unit = { scope.launch { drawer.open() } }
+                 LaunchedEffect(ui.message) { ui.message?.let { snackbar.showSnackbar(it); vm.consumeMessage() } }
+-                BackHandler(enabled = ui.overlay != Overlay.None || ui.tab != Tab.Find) {
+-                    if (ui.overlay != Overlay.None) vm.closeOverlay() else vm.selectTab(Tab.Find)
++                BackHandler(enabled = drawer.isOpen || ui.overlay != Overlay.None || ui.tab != Tab.Find) {
++                    when {
++                        drawer.isOpen -> scope.launch { drawer.close() }
++                        ui.overlay != Overlay.None -> vm.closeOverlay()
++                        else -> vm.selectTab(Tab.Find)
++                    }
+                 }
+-                val activeCount = jobs.count { it.isActive || it.state == io.github.nursallahh.videofetcher.core.model.JobState.Paused }
+-                Scaffold(
+-                    snackbarHost = { SnackbarHost(snackbar) },
+-                    bottomBar = {
+-                        if (ui.overlay == Overlay.None) NavigationBar {
+-                            NavigationBarItem(selected = ui.tab == Tab.Find, onClick = { vm.selectTab(Tab.Find) }, icon = { Icon(Icons.Filled.Search, null) }, label = { Text("Bul") })
+-                            NavigationBarItem(
+-                                selected = ui.tab == Tab.Queue, onClick = { vm.selectTab(Tab.Queue) },
+-                                icon = { BadgedBox(badge = { if (activeCount > 0) Badge { Text("$activeCount") } }) { Icon(Icons.AutoMirrored.Filled.List, null) } },
+-                                label = { Text(if (activeCount > 0) "Sıra ($activeCount)" else "Sıra") },
+-                            )
+-                            NavigationBarItem(selected = ui.tab == Tab.Files, onClick = { vm.selectTab(Tab.Files) }, icon = { Icon(Icons.Filled.Done, null) }, label = { Text("Dosyalar") })
+-                        }
++                val activeCount = jobs.count { it.isActive || it.state == JobState.Paused }
++                val tabs = remember(browserVersion) { vm.browserStore.tabs() }
++                val activeTabId = remember(browserVersion) { vm.browserStore.active()?.id }
++                val storage = remember(ui.tab, jobs.count { it.state == JobState.Done }) { storageInfo() }
++                // Kapanış animasyonu sürerken son gösterilen bölüm/katman çizilmeye devam etsin (yanlış ekran yanıp sönmesin).
++                val lastSection = remember { mutableStateOf(Tab.Queue) }
++                if (ui.tab != Tab.Find) lastSection.value = ui.tab
++                val lastOverlay = remember { mutableStateOf(Overlay.Options) }
++                if (ui.overlay != Overlay.None) lastOverlay.value = ui.overlay
++
++                ModalNavigationDrawer(
++                    drawerState = drawer,
++                    gesturesEnabled = ui.overlay == Overlay.None,
++                    scrimColor = Color.Black.copy(alpha = 0.62f),
++                    drawerContent = {
++                        DrawerContent(
++                            current = ui.tab, activeDownloads = activeCount, tabs = tabs, activeTabId = activeTabId,
++                            freeBytes = storage?.first, totalBytes = storage?.second,
++                            onSelect = { t -> vm.selectTab(t); scope.launch { drawer.close() } },
++                            onSwitchTab = { id -> vm.switchTab(id); vm.selectTab(Tab.Find); scope.launch { drawer.close() } },
++                            onCloseTab = vm::closeTab,
++                            onNewTab = { vm.newTab(); vm.selectTab(Tab.Find); scope.launch { drawer.close() } },
++                            onSettings = { vm.openSettings(); scope.launch { drawer.close() } },
++                            onClose = { scope.launch { drawer.close() } },
++                        )
+                     },
+-                ) { pad ->
+-                    Box(Modifier.fillMaxSize().padding(pad)) {
+-                        when (ui.overlay) {
+-                            Overlay.Options -> OptionsScreen(ui, settings, vm, onPickTree = { pickTree.launch(null) })
+-                            Overlay.Settings -> SettingsScreen(settings, vm, vm.externalExtractorName, onPickTree = { pickTree.launch(null) }, onClearTree = ::clearTree)
+-                            Overlay.None -> when (ui.tab) {
+-                                // Bul sekmesi hep bileşimde kalmaz; WebView durumu BrowserRepository + MediaSniffer üzerinden korunur.
+-                                Tab.Find -> FindScreen(ui, settings, vm, browserVersion)
+-                                Tab.Queue -> QueueScreen(jobs, settings, vm,
+-                                    onOpen = { u, m -> openFile(Uri.parse(u), m) }, onShare = { u, m -> shareFile(Uri.parse(u), m) })
+-                                Tab.Files -> FilesScreen(ui, vm, onOpen = ::openFile, onShare = ::shareFile)
++                ) {
++                    Box(Modifier.fillMaxSize().background(Vf.Bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
++                        // Tarayıcı hep bileşimde kalır: menüden başka bölüme geçip dönünce sayfa yeniden yüklenmez.
++                        BrowserScreen(
++                            ui, settings, vm, isTop = ui.tab == Tab.Find && ui.overlay == Overlay.None,
++                            tabCount = tabs.size.coerceAtLeast(1), activeDownloads = activeCount, totalSpeed = speeds.values.sum(),
++                            onOpenDrawer = openDrawer, onOpenDownloads = { vm.selectTab(Tab.Queue) },
++                        )
++                        AnimatedVisibility(
++                            visible = ui.tab != Tab.Find,
++                            enter = fadeIn(tween(240, easing = VfEase)) + slideInHorizontally(tween(320, easing = VfEase)) { it / 6 },
++                            exit = fadeOut(tween(180)) + slideOutHorizontally(tween(240, easing = VfEase)) { it / 6 },
++                        ) {
++                            AnimatedContent(
++                                targetState = lastSection.value,
++                                transitionSpec = { fadeIn(tween(240, easing = VfEase)) togetherWith fadeOut(tween(160)) },
++                                label = "section",
++                            ) { t ->
++                                when (t) {
++                                    Tab.Queue, Tab.Find -> DownloadsScreen(
++                                        jobs, speeds, history, settings, vm, onOpenDrawer = openDrawer,
++                                        onOpen = { u, m -> openFile(Uri.parse(u), m) }, onShare = { u, m -> shareFile(Uri.parse(u), m) },
++                                    )
++                                    Tab.Files -> FilesScreen(ui, vm, onOpenDrawer = openDrawer, onOpen = ::openFile, onShare = ::shareFile)
++                                    Tab.Bookmarks -> PagesScreen(history = false, vm = vm, version = browserVersion, onOpenDrawer = openDrawer)
++                                    Tab.History -> PagesScreen(history = true, vm = vm, version = browserVersion, onOpenDrawer = openDrawer)
++                                }
+                             }
+                         }
++                        AnimatedVisibility(
++                            visible = ui.overlay != Overlay.None,
++                            enter = fadeIn(tween(220)) + slideInHorizontally(tween(340, easing = VfEase)) { it / 3 },
++                            exit = fadeOut(tween(180)) + slideOutHorizontally(tween(260, easing = VfEase)) { it / 3 },
++                        ) {
++                            when (lastOverlay.value) {
++                                Overlay.Settings -> SettingsScreen(settings, vm, vm.externalExtractorName, onPickTree = { pickTree.launch(null) }, onClearTree = ::clearTree)
++                                else -> DownloadOptionsScreen(ui, settings, vm, onPickTree = { pickTree.launch(null) })
++                            }
++                        }
++                        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(12.dp)) { data ->
++                            Snackbar(containerColor = Vf.Surface2, contentColor = Vf.Text) { Text(data.visuals.message) }
++                        }
+                     }
+                 }
+             }
+@@ -148,6 +220,12 @@ class MainActivity : ComponentActivity() {
+         ) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+     }
+ 
++    /** (boş, toplam) bayt: menüdeki depolama çubuğu için paylaşılan depolama alanı. */
++    private fun storageInfo(): Pair<Long, Long>? = runCatching {
++        val st = android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path)
++        st.availableBytes to st.totalBytes
++    }.getOrNull()
++
+     private fun openFile(uri: Uri, mime: String?) {
+         val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime ?: "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+         try { startActivity(i) } catch (_: ActivityNotFoundException) { vm.showMessage("Bu dosyayı açabilecek bir oynatıcı bulunamadı.") } catch (_: Exception) { vm.showMessage("Dosya açılamadı.") }
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/VideoFetcherApp.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/VideoFetcherApp.kt
+index de32576..ccecbfe 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/VideoFetcherApp.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/VideoFetcherApp.kt
+@@ -34,6 +34,9 @@ class VideoFetcherApp : Application() {
+ 
+     override fun onCreate() {
+         super.onCreate()
++        // HttpURLConnection'ın bağlantı havuzu varsayılan 5 boşta bağlantı tutar; paralel indirmede (16–32 bağlantı)
++        // her parça için yeni TLS el sıkışması yapılmasın diye havuz büyütülür.
++        System.setProperty("http.maxConnections", "32")
+         graph = AppGraph(this)
+     }
+ }
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/BrowserScreen.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/BrowserScreen.kt
+new file mode 100644
+index 0000000..15bbe33
+--- /dev/null
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/BrowserScreen.kt
+@@ -0,0 +1,327 @@
++package io.github.nursallahh.videofetcher.ui
++
++import android.annotation.SuppressLint
++import android.view.ViewGroup
++import android.webkit.WebView
++import androidx.activity.compose.BackHandler
++import androidx.compose.animation.AnimatedVisibility
++import androidx.compose.animation.animateContentSize
++import androidx.compose.animation.core.tween
++import androidx.compose.animation.fadeIn
++import androidx.compose.animation.fadeOut
++import androidx.compose.animation.slideInVertically
++import androidx.compose.animation.slideOutVertically
++import androidx.compose.foundation.background
++import androidx.compose.foundation.border
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.text.BasicTextField
++import androidx.compose.foundation.text.KeyboardActions
++import androidx.compose.foundation.text.KeyboardOptions
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.MoreVert
++import androidx.compose.material3.DropdownMenu
++import androidx.compose.material3.DropdownMenuItem
++import androidx.compose.material3.Icon
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberUpdatedState
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.draw.shadow
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.SolidColor
++import androidx.compose.ui.platform.LocalFocusManager
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.semantics.contentDescription
++import androidx.compose.ui.semantics.semantics
++import androidx.compose.ui.text.TextStyle
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.input.ImeAction
++import androidx.compose.ui.text.input.KeyboardType
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import androidx.compose.ui.viewinterop.AndroidView
++import io.github.nursallahh.videofetcher.browser.MediaSniffer
++import io.github.nursallahh.videofetcher.core.model.MediaCandidate
++import io.github.nursallahh.videofetcher.core.store.AppSettings
++import io.github.nursallahh.videofetcher.core.util.Format
++import io.github.nursallahh.videofetcher.core.util.Labels
++
++/**
++ * A1 "Tara": tek satırlık araç çubuğu + tam ekran site. Bulunan videolar alttan kayan panelde;
++ * en iyi kalite tek dokunuşla iner, diğer kaliteler seçenek ekranını (A3) açar.
++ */
++@SuppressLint("SetJavaScriptEnabled")
++@Composable
++fun BrowserScreen(
++    ui: UiState,
++    settings: AppSettings,
++    vm: MainViewModel,
++    isTop: Boolean,
++    tabCount: Int,
++    activeDownloads: Int,
++    totalSpeed: Long,
++    onOpenDrawer: () -> Unit,
++    onOpenDownloads: () -> Unit,
++) {
++    var webView by remember { mutableStateOf<WebView?>(null) }
++    val adBlock by rememberUpdatedState(settings.adBlock)
++    val focus = LocalFocusManager.current
++    BackHandler(enabled = isTop && webView?.canGoBack() == true) { webView?.goBack() }
++
++    Column(Modifier.fillMaxSize().background(Vf.Bg)) {
++        // Tek satır: menü · adres · sekmeler
++        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++            VfIconButton(VfIcons.Menu, "Menüyü aç", onOpenDrawer)
++            AddressField(ui, settings, vm, webView, Modifier.weight(1f)) { focus.clearFocus(); vm.scan() }
++            Box(
++                Modifier.size(44.dp).shadow(4.dp, RoundedCornerShape(12.dp), ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.45f))
++                    .clip(RoundedCornerShape(12.dp)).background(Vf.Surface).clickable(role = Role.Button, onClickLabel = "Sekmeler", onClick = onOpenDrawer)
++                    .semantics { contentDescription = "$tabCount sekme" },
++                contentAlignment = Alignment.Center,
++            ) {
++                Box(Modifier.size(22.dp).border(2.dp, Vf.Text, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
++                    Text("$tabCount", color = Vf.Text, fontSize = 11.sp, fontWeight = FontWeight.Bold)
++                }
++            }
++        }
++        if (ui.analyzing || ui.extracting) LoadingRow(if (ui.extracting) "yt-dlp ile çözümleniyor…" else "Sayfa inceleniyor…")
++        ui.error?.let { NoticeCard(VfIcons.Close, "İncelenemedi", it, isError = true, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
++
++        Box(Modifier.fillMaxWidth().weight(1f)) {
++            val url = ui.browserUrl
++            if (url != null) {
++                AndroidView(
++                    modifier = Modifier.fillMaxSize().semantics { contentDescription = "Web sayfası" },
++                    factory = { ctx ->
++                        WebView(ctx).apply {
++                            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
++                            setBackgroundColor(android.graphics.Color.parseColor("#111116"))
++                            val web = this.settings
++                            web.javaScriptEnabled = true
++                            web.domStorageEnabled = true
++                            web.mediaPlaybackRequiresUserGesture = true
++                            web.setSupportMultipleWindows(true)
++                            web.javaScriptCanOpenWindowsAutomatically = false
++                            webChromeClient = object : android.webkit.WebChromeClient() {
++                                override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?) = false
++                            }
++                            MediaSniffer(
++                                onCandidate = vm::onBrowserCandidate, onDrm = vm::onBrowserDrm, onPageChanged = vm::onBrowserPageChanged,
++                                onTitle = vm::onBrowserTitle, adBlockEnabled = { adBlock }, onSubtitle = vm::onBrowserSubtitle,
++                            ).attach(this)
++                            loadUrl(url)
++                            webView = this
++                        }
++                    },
++                    update = { wv -> if (wv.url != url && wv.originalUrl != url) wv.loadUrl(url) },
++                    onRelease = { it.stopLoading(); it.destroy() },
++                )
++            } else if (!ui.hasResults) {
++                EmptyHint()
++            }
++
++            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
++                AnimatedVisibility(
++                    visible = ui.hasResults || ui.protectedSystem != null || activeDownloads > 0,
++                    enter = slideInVertically(tween(420, easing = VfEase)) { it } + fadeIn(tween(300)),
++                    exit = slideOutVertically(tween(280, easing = VfEase)) { it } + fadeOut(tween(200)),
++                ) {
++                    FoundSheet(ui, vm, activeDownloads, totalSpeed, onOpenDownloads)
++                }
++            }
++        }
++    }
++}
++
++@Composable
++private fun AddressField(ui: UiState, settings: AppSettings, vm: MainViewModel, webView: WebView?, modifier: Modifier, onGo: () -> Unit) {
++    var menu by remember { mutableStateOf(false) }
++    Row(
++        modifier.height(44.dp).clip(RoundedCornerShape(12.dp)).background(Vf.Surface).padding(start = 12.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        Icon(VfIcons.Lock, null, tint = Vf.Muted, modifier = Modifier.size(16.dp))
++        Spacer(Modifier.width(8.dp))
++        Box(Modifier.weight(1f)) {
++            if (ui.address.isEmpty()) Text("Adres, video bağlantısı ya da arama", color = Vf.Muted, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
++            BasicTextField(
++                value = ui.address, onValueChange = vm::onAddressChange, singleLine = true,
++                textStyle = TextStyle(color = Vf.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium),
++                cursorBrush = SolidColor(Vf.AccentText),
++                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
++                keyboardActions = KeyboardActions(onGo = { onGo() }),
++                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Adres" },
++            )
++        }
++        Box {
++            VfIconButton(Icons.Filled.MoreVert, "Sayfa seçenekleri", { menu = true }, bg = Color.Transparent, tint = Vf.Muted, size = 40.dp)
++            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
++                val url = ui.browserUrl
++                DropdownMenuItem(text = { Text("Tara / git") }, onClick = { menu = false; onGo() })
++                DropdownMenuItem(text = { Text("Sayfayı yenile") }, leadingIcon = { Icon(VfIcons.Reload, null, Modifier.size(18.dp)) }, onClick = { menu = false; webView?.reload() }, enabled = webView != null)
++                DropdownMenuItem(
++                    text = { Text(if (url != null && vm.browserStore.isBookmarked(url)) "Yer iminden kaldır" else "Yer imine ekle") },
++                    leadingIcon = { Icon(VfIcons.Bookmark, null, Modifier.size(18.dp)) }, onClick = { menu = false; vm.toggleBookmark() }, enabled = url != null,
++                )
++                DropdownMenuItem(
++                    text = { Text(if (settings.adBlock) "Reklam engeli: açık" else "Reklam engeli: kapalı") },
++                    trailingIcon = { VfSwitch(settings.adBlock) { v -> vm.updateSettings { it.copy(adBlock = v) } } },
++                    onClick = { vm.updateSettings { it.copy(adBlock = !it.adBlock) } },
++                )
++                if (vm.externalExtractorName != null) DropdownMenuItem(text = { Text("yt-dlp ile tara") }, onClick = { menu = false; vm.extractWithYtDlp() })
++            }
++        }
++    }
++}
++
++@Composable
++private fun FoundSheet(ui: UiState, vm: MainViewModel, activeDownloads: Int, totalSpeed: Long, onOpenDownloads: () -> Unit) {
++    var expanded by rememberSaveable { mutableStateOf(false) }
++    val labels = remember(ui.all) { Labels.qualities(ui.all) }
++    val usable = ui.primary.filter { it.unsupportedReason == null }
++    val best = usable.firstOrNull { it.id in ui.selectedIds } ?: usable.firstOrNull { !it.audioOnly } ?: usable.firstOrNull()
++    val rest = usable.filter { it.id != best?.id }
++    Column(
++        Modifier.fillMaxWidth()
++            .shadow(24.dp, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp), ambientColor = Color.Black, spotColor = Color.Black)
++            .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).background(Vf.Surface)
++            .heightIn(max = if (expanded) 560.dp else 420.dp)
++            .animateContentSize(tween(VfMotionMs, easing = VfEase))
++            .verticalScroll(rememberScrollState())
++            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp),
++        verticalArrangement = Arrangement.spacedBy(12.dp),
++    ) {
++        Box(
++            Modifier.fillMaxWidth().height(22.dp).clickable(role = Role.Button, onClickLabel = if (expanded) "Paneli daralt" else "Paneli genişlet") { expanded = !expanded },
++            contentAlignment = Alignment.Center,
++        ) { Box(Modifier.width(40.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Vf.LineStrong)) }
++
++        if (activeDownloads > 0) {
++            Row(
++                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Vf.Surface2).clickable(role = Role.Button, onClick = onOpenDownloads)
++                    .heightIn(min = 40.dp).padding(horizontal = 12.dp),
++                verticalAlignment = Alignment.CenterVertically,
++            ) {
++                Box(Modifier.size(8.dp).clip(CircleShape).background(Vf.AccentText))
++                Text(
++                    "$activeDownloads indiriliyor" + if (totalSpeed > 0) " · ${Format.bytes(totalSpeed)}/s" else "",
++                    color = Vf.Text, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(start = 8.dp),
++                )
++                Text("Yönet ›", color = Vf.AccentText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
++            }
++        }
++
++        ui.protectedSystem?.let {
++            NoticeCard(VfIcons.Lock, "Korumalı içerik — indirilemez", "Bu video DRM ya da şifreleme ($it) ile korunuyor. VideoFetcher korumalı içeriği indirmez.", isError = true)
++        }
++
++        if (ui.hasResults) {
++            Row(verticalAlignment = Alignment.Bottom) {
++                Text("${ui.all.size} video bulundu", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Vf.Text, modifier = Modifier.weight(1f))
++                val dur = (best ?: ui.all.first()).durationSeconds
++                Text(listOfNotNull(ui.pageTitle?.take(22), Format.duration(dur).ifBlank { null }).joinToString(" · "), fontSize = 13.sp, color = Vf.Muted, maxLines = 1)
++            }
++            best?.let { BestRow(it, labels[it.id] ?: Labels.quality(it), onOpen = { vm.openOptions(it.id) }, onDownload = { vm.quickDownload(it.id) }) }
++            if (rest.isNotEmpty()) {
++                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                    rest.take(3).forEach { c -> QualityTile(c, labels[c.id] ?: Labels.quality(c), Modifier.weight(1f)) { vm.openOptions(c.id) } }
++                    repeat(3 - rest.take(3).size) { Spacer(Modifier.weight(1f)) }
++                }
++            }
++            if (rest.size > 3 || ui.other.isNotEmpty()) {
++                Text(
++                    if (expanded) "Daha az göster" else "Tüm akışlar (${rest.size - minOf(3, rest.size) + ui.other.size} daha)",
++                    color = Vf.AccentText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
++                    modifier = Modifier.clickable(role = Role.Button) { expanded = !expanded }.padding(vertical = 6.dp),
++                )
++            }
++            if (expanded) {
++                (rest.drop(3) + ui.other).forEach { c -> StreamLine(c, labels[c.id] ?: Labels.quality(c)) { vm.openOptions(c.id) } }
++                if (ui.other.isNotEmpty()) Text("Alttakiler reklam ya da önizleme olabilir.", fontSize = 12.sp, color = Vf.Muted)
++                ui.warnings.forEach { Text("ⓘ $it", fontSize = 12.sp, color = Vf.Muted) }
++            }
++        }
++    }
++}
++
++@Composable
++private fun BestRow(c: MediaCandidate, label: String, onOpen: () -> Unit, onDownload: () -> Unit) {
++    Row(
++        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Vf.Surface2).border(1.dp, Vf.Accent, RoundedCornerShape(14.dp))
++            .clickable(role = Role.Button, onClickLabel = "Seçenekler", onClick = onOpen).padding(12.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        Text(label, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Vf.Text, modifier = Modifier.width(68.dp), maxLines = 1)
++        Column(Modifier.weight(1f).padding(end = 8.dp)) {
++            Text("En iyi kalite · ${Labels.format(c)}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
++            Text(sizeAndExtras(c), fontSize = 12.sp, color = Vf.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
++        }
++        VfButton("İndir", onDownload, leading = VfIcons.Download, height = 42.dp, shape = RoundedCornerShape(10.dp))
++    }
++}
++
++@Composable
++private fun QualityTile(c: MediaCandidate, label: String, modifier: Modifier, onClick: () -> Unit) {
++    Column(
++        modifier.clip(RoundedCornerShape(12.dp)).border(1.dp, Vf.Line, RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick)
++            .heightIn(min = 54.dp).padding(vertical = 8.dp, horizontal = 6.dp),
++        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
++    ) {
++        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Vf.Text, maxLines = 1)
++        Text(c.sizeBytes?.let { Format.bytes(it) } ?: Labels.format(c), fontSize = 11.sp, color = Vf.Muted, maxLines = 1)
++    }
++}
++
++@Composable
++private fun StreamLine(c: MediaCandidate, label: String, onClick: () -> Unit) {
++    Row(
++        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = onClick, enabled = c.unsupportedReason == null)
++            .heightIn(min = 48.dp).padding(horizontal = 8.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        Text(label, fontWeight = FontWeight.SemiBold, color = Vf.Text, fontSize = 14.sp, modifier = Modifier.width(72.dp))
++        Column(Modifier.weight(1f)) {
++            Text(Labels.format(c) + " · " + sizeAndExtras(c), fontSize = 12.sp, color = Vf.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
++            c.unsupportedReason?.let { Text(it, fontSize = 12.sp, color = Vf.Error) }
++        }
++    }
++}
++
++internal fun sizeAndExtras(c: MediaCandidate): String = listOfNotNull(
++    c.sizeBytes?.let { (if (c.protocol != io.github.nursallahh.videofetcher.core.model.StreamProtocol.DirectFile) "~" else "") + Format.bytes(it) },
++    Format.duration(c.durationSeconds).ifBlank { null },
++    if (c.subtitles.isNotEmpty()) c.subtitles.mapIndexed { i, s -> Labels.subtitle(s, i) }.first().let { "$it altyazı" } else null,
++).joinToString(" · ").ifBlank { "Boyut bilinmiyor" }
++
++@Composable
++private fun EmptyHint() {
++    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
++        Text("Bir video bulalım", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Vf.Text)
++        Text("Üstteki kutuya bir site adresi ya da .m3u8 / .mpd / video bağlantısı yazın. Sayfada videoyu oynatın; bulunan videolar alttan çıkar.", color = Vf.TextSoft, fontSize = 15.sp)
++        Text("Başka bir uygulamadan Paylaş → VideoFetcher ile de gönderebilirsiniz. DRM ile korunan içerik indirilmez.", color = Vf.Muted, fontSize = 13.sp)
++    }
++}
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Components.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Components.kt
+index 4f2bbba..c559747 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Components.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Components.kt
+@@ -1,57 +1,230 @@
+ package io.github.nursallahh.videofetcher.ui
+ 
++import androidx.compose.animation.core.CubicBezierEasing
++import androidx.compose.animation.core.animateDpAsState
++import androidx.compose.animation.core.animateFloatAsState
++import androidx.compose.animation.core.tween
++import androidx.compose.foundation.LocalIndication
++import androidx.compose.foundation.background
++import androidx.compose.foundation.border
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.interaction.MutableInteractionSource
++import androidx.compose.foundation.interaction.collectIsPressedAsState
+ import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.Spacer
+ import androidx.compose.foundation.layout.fillMaxWidth
+-import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.heightIn
+ import androidx.compose.foundation.layout.padding
+-import androidx.compose.material3.Card
+-import androidx.compose.material3.CardDefaults
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.selection.selectable
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.CircularProgressIndicator
+ import androidx.compose.material3.Icon
+-import androidx.compose.material3.LinearProgressIndicator
+ import androidx.compose.material3.MaterialTheme
+-import androidx.compose.material3.Surface
++import androidx.compose.material3.RadioButton
++import androidx.compose.material3.RadioButtonDefaults
++import androidx.compose.material3.Switch
++import androidx.compose.material3.SwitchDefaults
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.remember
++import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.draw.shadow
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.Shape
++import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.graphics.vector.ImageVector
+-import androidx.compose.ui.semantics.contentDescription
+-import androidx.compose.ui.semantics.semantics
++import androidx.compose.ui.semantics.Role
+ import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++
++/** Tasarımdaki cubic-bezier(.2,.8,.2,1): hızlı başlayıp yumuşak duran geçiş. */
++val VfEase = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
++const val VfMotionMs = 240
++
++enum class BtnKind { Primary, Secondary, Outline, Ghost }
++
++/**
++ * Basınca hafifçe küçülen, gölgesi azalan düğme. Gölge koyu zeminde bile seçilebilir ama göze batmaz
++ * (tuvaldeki `0 1px 3px rgba(0,0,0,.28), 0 6px 18px rgba(0,0,0,.2)` karşılığı).
++ */
++@Composable
++fun VfButton(
++    text: String,
++    onClick: () -> Unit,
++    modifier: Modifier = Modifier,
++    kind: BtnKind = BtnKind.Primary,
++    enabled: Boolean = true,
++    leading: ImageVector? = null,
++    height: Dp = 52.dp,
++    shape: Shape = RoundedCornerShape(14.dp),
++) {
++    val src = remember { MutableInteractionSource() }
++    val pressed by src.collectIsPressedAsState()
++    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(160, easing = VfEase), label = "press")
++    val elev by animateDpAsState(if (pressed || kind == BtnKind.Ghost || kind == BtnKind.Outline) 1.dp else 6.dp, tween(VfMotionMs, easing = VfEase), label = "elev")
++    val bg = when (kind) { BtnKind.Primary -> Vf.Accent; BtnKind.Secondary -> Vf.Surface2; else -> Color.Transparent }
++    val fg = when (kind) { BtnKind.Primary -> Color.White; BtnKind.Ghost -> Vf.AccentText; else -> Vf.Text }
++    Box(
++        modifier
++            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (enabled) 1f else 0.45f }
++            .then(if (kind == BtnKind.Primary || kind == BtnKind.Secondary) Modifier.shadow(elev, shape, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.5f)) else Modifier)
++            .clip(shape)
++            .background(bg)
++            .then(if (kind == BtnKind.Outline) Modifier.border(1.dp, Vf.LineStrong, shape) else Modifier)
++            .clickable(src, LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
++            .heightIn(min = height)
++            .padding(horizontal = 16.dp),
++        contentAlignment = Alignment.Center,
++    ) {
++        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++            leading?.let { Icon(it, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp)) }
++            Text(text, color = fg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
++        }
++    }
++}
++
++/** 44 dp kare ikon düğmesi; [bg] şeffaf değilse aynı hafif gölgeyi alır. */
++@Composable
++fun VfIconButton(
++    icon: ImageVector,
++    contentDescription: String,
++    onClick: () -> Unit,
++    modifier: Modifier = Modifier,
++    bg: Color = Vf.Surface,
++    tint: Color = Vf.Text,
++    enabled: Boolean = true,
++    size: Dp = 44.dp,
++    iconSize: Dp = 20.dp,
++) {
++    val src = remember { MutableInteractionSource() }
++    val pressed by src.collectIsPressedAsState()
++    val scale by animateFloatAsState(if (pressed) 0.94f else 1f, tween(160, easing = VfEase), label = "press")
++    val shape = RoundedCornerShape(12.dp)
++    Box(
++        modifier
++            .size(size)
++            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (enabled) 1f else 0.4f }
++            .then(if (bg != Color.Transparent) Modifier.shadow(if (pressed) 1.dp else 4.dp, shape, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.45f)) else Modifier)
++            .clip(shape)
++            .background(bg)
++            .clickable(src, LocalIndication.current, enabled = enabled, role = Role.Button, onClickLabel = contentDescription, onClick = onClick),
++        contentAlignment = Alignment.Center,
++    ) { Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(iconSize)) }
++}
++
++/** Ekran başlığı: tek satır, durum çubuğu payı yalnızca kök düzende bir kez uygulanır (0.2'deki çift boşluk hatası). */
++@Composable
++fun VfHeader(
++    title: String,
++    subtitle: String? = null,
++    navIcon: ImageVector = VfIcons.Menu,
++    navLabel: String = "Menüyü aç",
++    onNav: () -> Unit,
++    actions: @Composable () -> Unit = {},
++) {
++    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
++        VfIconButton(navIcon, navLabel, onNav)
++        Column(Modifier.weight(1f)) {
++            Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
++            subtitle?.let { Text(it, fontSize = 12.sp, color = Vf.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
++        }
++        actions()
++    }
++}
++
++@Composable
++fun VfCard(modifier: Modifier = Modifier, padding: Dp = 14.dp, content: @Composable () -> Unit) {
++    Box(modifier.clip(RoundedCornerShape(16.dp)).background(Vf.Surface).padding(padding)) { content() }
++}
+ 
+ @Composable
+ fun LoadingRow(text: String) {
+-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).semantics { contentDescription = text }) {
+-        LinearProgressIndicator(Modifier.fillMaxWidth())
+-        Spacer(Modifier.height(4.dp))
+-        Text(text, style = MaterialTheme.typography.bodySmall)
++    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
++        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Vf.AccentText)
++        Spacer(Modifier.width(10.dp))
++        Text(text, color = Vf.TextSoft, fontSize = 14.sp)
+     }
+ }
+ 
+-/** Hata/bilgi kartı: durum yalnızca renkle değil, ikon + başlık + metinle iletilir. */
+ @Composable
+ fun NoticeCard(icon: ImageVector, title: String, body: String, isError: Boolean, modifier: Modifier = Modifier) {
+-    val fg = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant
+-    Card(modifier, colors = CardDefaults.cardColors(containerColor = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant)) {
+-        Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+-            Icon(icon, contentDescription = null, tint = fg)
+-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+-                Text(title, fontWeight = FontWeight.SemiBold, color = fg)
+-                Text(body, style = MaterialTheme.typography.bodyMedium, color = fg)
+-            }
++    Row(
++        modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (isError) Color(0xFF2A1215) else Vf.Surface2).padding(12.dp),
++        horizontalArrangement = Arrangement.spacedBy(10.dp),
++    ) {
++        Icon(icon, contentDescription = null, tint = if (isError) Vf.Error else Vf.AccentText, modifier = Modifier.size(20.dp))
++        Column {
++            Text(title, fontWeight = FontWeight.SemiBold, color = Vf.Text, fontSize = 14.sp)
++            Text(body, color = Vf.TextSoft, fontSize = 13.sp)
+         }
+     }
+ }
+ 
+ @Composable
+-fun RelevanceBadge(score: Int) {
+-    val high = score >= 40
+-    Surface(shape = MaterialTheme.shapes.small, color = if (high) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant) {
+-        Text("Alaka %$score", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+-            color = if (high) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
++fun Section(title: String) = Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = Vf.Muted)
++
++@Composable
++fun RadioLine(label: String, selected: Boolean, onClick: () -> Unit) {
++    Row(
++        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (selected) Vf.AccentSoft else Color.Transparent)
++            .heightIn(min = 48.dp).selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(horizontal = 4.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        RadioButton(selected = selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = Vf.AccentText, unselectedColor = Vf.Muted))
++        Text(label, modifier = Modifier.padding(start = 8.dp), color = if (selected) Vf.AccentSoftText else Vf.Text, fontSize = 15.sp)
++    }
++}
++
++@Composable
++fun SettingRow(title: String, value: String, trailing: @Composable () -> Unit) {
++    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
++        Column(Modifier.weight(1f).padding(end = 8.dp)) {
++            Text(title, fontWeight = FontWeight.SemiBold, color = Vf.Text, fontSize = 15.sp)
++            Text(value, fontSize = 12.sp, color = Vf.Muted)
++        }
++        trailing()
++    }
++}
++
++@Composable
++fun VfSwitch(checked: Boolean, onChange: (Boolean) -> Unit) = Switch(
++    checked = checked, onCheckedChange = onChange,
++    colors = SwitchDefaults.colors(checkedTrackColor = Vf.Accent, checkedThumbColor = Color.White, uncheckedTrackColor = Vf.Surface2, uncheckedBorderColor = Vf.LineStrong, uncheckedThumbColor = Vf.Muted),
++)
++
++/** Küçük sayı rozeti (menüdeki "İndirmeler 2"). */
++@Composable
++fun CountBadge(n: Int) {
++    Box(Modifier.heightIn(min = 22.dp).clip(RoundedCornerShape(11.dp)).background(Vf.Accent).padding(horizontal = 7.dp), contentAlignment = Alignment.Center) {
++        Text("$n", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+     }
+ }
++
++/** Yuvarlak köşeli çizgi kutu (A3'teki "Altyazı: Türkçe" gibi seçim çipleri). */
++@Composable
++fun VfChip(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, active: Boolean = false) {
++    val shape = RoundedCornerShape(18.dp)
++    Row(
++        modifier.clip(shape).background(if (active) Vf.AccentSoft else Vf.Surface).border(1.dp, if (active) Vf.Accent else Vf.Line, shape)
++            .clickable(role = Role.Button, onClick = onClick).heightIn(min = 40.dp).padding(horizontal = 12.dp),
++        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
++    ) {
++        icon?.let { Icon(it, null, tint = if (active) Vf.AccentSoftText else Vf.Muted, modifier = Modifier.size(16.dp)) }
++        Text(text, color = if (active) Vf.AccentSoftText else Vf.Text, fontSize = 13.sp, maxLines = 1)
++    }
++}
++
++/** Hafif çizgili ayırıcı (MaterialTheme.colorScheme.outlineVariant tonunda). */
++@Composable
++fun VfDivider(modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().heightIn(min = 1.dp, max = 1.dp).background(MaterialTheme.colorScheme.outlineVariant))
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/DownloadOptionsScreen.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/DownloadOptionsScreen.kt
+new file mode 100644
+index 0000000..db7a830
+--- /dev/null
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/DownloadOptionsScreen.kt
+@@ -0,0 +1,243 @@
++package io.github.nursallahh.videofetcher.ui
++
++import android.os.Build
++import androidx.activity.compose.BackHandler
++import androidx.compose.animation.AnimatedVisibility
++import androidx.compose.animation.core.tween
++import androidx.compose.animation.expandVertically
++import androidx.compose.animation.fadeIn
++import androidx.compose.animation.fadeOut
++import androidx.compose.animation.shrinkVertically
++import androidx.compose.animation.slideInVertically
++import androidx.compose.foundation.background
++import androidx.compose.foundation.border
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.horizontalScroll
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.aspectRatio
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.selection.selectable
++import androidx.compose.foundation.selection.selectableGroup
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.text.KeyboardOptions
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.DropdownMenu
++import androidx.compose.material3.DropdownMenuItem
++import androidx.compose.material3.ExperimentalMaterial3Api
++import androidx.compose.material3.Icon
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.OutlinedTextFieldDefaults
++import androidx.compose.material3.RangeSlider
++import androidx.compose.material3.SliderDefaults
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.semantics.contentDescription
++import androidx.compose.ui.semantics.semantics
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.input.KeyboardType
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import io.github.nursallahh.videofetcher.core.model.MediaCandidate
++import io.github.nursallahh.videofetcher.core.model.VideoEffect
++import io.github.nursallahh.videofetcher.core.store.AppSettings
++import io.github.nursallahh.videofetcher.core.util.Clock
++import io.github.nursallahh.videofetcher.core.util.Format
++import io.github.nursallahh.videofetcher.core.util.Labels
++import io.github.nursallahh.videofetcher.core.util.Urls
++
++/** A3: oynatıcı düzeninde indirme seçimi — önizleme üstünde kalite menüsü, zaman çubuğunda kırpma, altında diğer videolar. */
++@OptIn(ExperimentalMaterial3Api::class)
++@Composable
++fun DownloadOptionsScreen(ui: UiState, settings: AppSettings, vm: MainViewModel, onPickTree: () -> Unit) {
++    BackHandler { vm.closeOverlay() }
++    val c = ui.draftCandidate
++    val d = ui.draft
++    val labels = remember(ui.all) { Labels.qualities(ui.all) }
++    val qualities = ui.primary.filter { it.unsupportedReason == null }
++    val subs = (c?.subtitles.orEmpty() + ui.subtitles).distinctBy { it.url }
++    val duration = c?.durationSeconds ?: 0.0
++    val site = c?.let { runCatching { java.net.URI(it.masterUrl ?: ui.browserUrl ?: it.url).host?.removePrefix("www.") }.getOrNull() }
++
++    Column(Modifier.fillMaxSize().background(Vf.Bg)) {
++        VfHeader(
++            title = c?.title ?: ui.pageTitle ?: "İndirme seçenekleri",
++            subtitle = listOfNotNull(site, Format.duration(duration).ifBlank { null }).joinToString(" · ").ifBlank { null },
++            navIcon = VfIcons.Back, navLabel = "Geri", onNav = vm::closeOverlay,
++        )
++        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
++            // Önizleme + kalite menüsü + kırpma çubuğu
++            Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(RoundedCornerShape(14.dp)).background(Color.Black)) {
++                Box(Modifier.align(Alignment.CenterStart).padding(start = 28.dp).size(56.dp).clip(CircleShape).background(Vf.Accent), contentAlignment = Alignment.Center) {
++                    Icon(VfIcons.Play, null, tint = Color.White, modifier = Modifier.size(22.dp))
++                }
++                Column(
++                    Modifier.align(Alignment.TopEnd).padding(10.dp).width(164.dp).heightIn(max = 190.dp)
++                        .clip(RoundedCornerShape(12.dp)).background(Vf.Surface.copy(alpha = 0.96f)).border(1.dp, Vf.Line, RoundedCornerShape(12.dp))
++                        .verticalScroll(rememberScrollState()).padding(6.dp).selectableGroup(),
++                ) {
++                    Text("Kalite", fontSize = 12.sp, color = Vf.Muted, modifier = Modifier.padding(start = 8.dp, top = 2.dp, bottom = 4.dp))
++                    qualities.forEach { q -> QualityMenuRow(q, labels[q.id] ?: Labels.quality(q), q.id == d.qualityId) { vm.editDraft { it.copy(qualityId = q.id) } } }
++                }
++                if (duration > 0) TrimBar(duration, d.trimStart, d.trimEnd, Modifier.align(Alignment.BottomCenter)) { s, e -> vm.editDraft { it.copy(trimStart = s, trimEnd = e) } }
++            }
++
++            if (duration <= 0) TrimFields(d.trimStart, d.trimEnd) { s, e -> vm.editDraft { it.copy(trimStart = s, trimEnd = e) } }
++
++            // Seçim çipleri
++            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                if (subs.isNotEmpty()) {
++                    var open by remember { mutableStateOf(false) }
++                    Box {
++                        val idx = subs.indexOfFirst { it.url == d.subtitleUrl }
++                        VfChip(if (idx >= 0) "Altyazı: ${Labels.subtitle(subs[idx], idx)}" else "Altyazı: yok", { open = true }, icon = VfIcons.Captions, active = idx >= 0)
++                        DropdownMenu(open, { open = false }) {
++                            DropdownMenuItem(text = { Text("Altyazı kaydetme") }, onClick = { open = false; vm.editDraft { it.copy(subtitleUrl = null) } })
++                            subs.forEachIndexed { i, s -> DropdownMenuItem(text = { Text(Labels.subtitle(s, i) + " (.srt)") }, onClick = { open = false; vm.editDraft { it.copy(subtitleUrl = s.url) } }) }
++                        }
++                    }
++                }
++                if (c?.audioOnly != true) {
++                    var open by remember { mutableStateOf(false) }
++                    Box {
++                        VfChip(effectName(d.effect), { open = true }, icon = VfIcons.Sparkle, active = d.effect != VideoEffect.None)
++                        DropdownMenu(open, { open = false }) {
++                            DropdownMenuItem(text = { Text("Orijinal (kayıpsız, hızlı)") }, onClick = { open = false; vm.editDraft { it.copy(effect = VideoEffect.None) } })
++                            DropdownMenuItem(text = { Text("HDR → SDR (yeniden kodlar)") }, enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q,
++                                onClick = { open = false; vm.editDraft { it.copy(effect = VideoEffect.HdrToSdr) } })
++                            DropdownMenuItem(text = { Text("Sinema: kontrast + doygunluk (yeniden kodlar)") }, onClick = { open = false; vm.editDraft { it.copy(effect = VideoEffect.Cinema) } })
++                        }
++                    }
++                }
++                VfChip(settings.saveTreeLabel ?: if (c?.audioOnly == true) "Müzik" else "Filmler", onPickTree, icon = VfIcons.Folder)
++            }
++            if (d.effect != VideoEffect.None) Text("Yeniden kodlama indirmeden sonra yapılır; videonun süresi kadar ya da daha uzun sürebilir ve pil tüketir.", fontSize = 12.sp, color = Vf.Warn)
++            d.error?.let { Text(it, color = Vf.Error, fontSize = 14.sp) }
++
++            // Bu sayfadaki diğer videolar
++            val others = ui.other.filter { it.unsupportedReason == null }
++            if (others.isNotEmpty()) {
++                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Vf.Surface).selectableGroup()) {
++                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
++                        Column(Modifier.weight(1f)) {
++                            Text("Bu sayfadaki diğer videolar", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Vf.Text)
++                            Text("Reklam ya da önizleme olabilir", fontSize = 12.sp, color = Vf.Muted)
++                        }
++                    }
++                    VfDivider()
++                    others.forEach { o -> OtherVideoRow(o, labels[o.id] ?: Labels.quality(o), o.id == d.qualityId) { vm.editDraft { it.copy(qualityId = o.id) } } }
++                }
++            }
++        }
++        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
++            VfButton("Sıraya ekle", { vm.submitOptions(now = false) }, Modifier.weight(1f), kind = BtnKind.Outline, enabled = c != null)
++            VfButton(
++                "İndir" + (c?.sizeBytes?.let { " · " + Format.bytes(it) } ?: ""), { vm.submitOptions(now = true) },
++                Modifier.weight(1.4f), leading = VfIcons.Download, enabled = c != null,
++            )
++        }
++    }
++}
++
++private fun effectName(e: VideoEffect) = when (e) {
++    VideoEffect.None -> "Orijinal"
++    VideoEffect.HdrToSdr -> "HDR → SDR"
++    VideoEffect.Cinema -> "Sinema"
++}
++
++@Composable
++private fun QualityMenuRow(q: MediaCandidate, label: String, selected: Boolean, onClick: () -> Unit) {
++    Row(
++        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (selected) Vf.AccentSoft else Color.Transparent)
++            .selectable(selected, role = Role.RadioButton, onClick = onClick).heightIn(min = 36.dp).padding(horizontal = 8.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        if (selected) Icon(VfIcons.Check, null, tint = Vf.AccentSoftText, modifier = Modifier.size(14.dp).padding(end = 2.dp))
++        Text(if (q.audioOnly) "Yalnızca ses" else label, color = if (selected) Vf.AccentSoftText else Vf.Text, fontSize = 13.sp,
++            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f).padding(start = 4.dp), maxLines = 1)
++        Text(q.sizeBytes?.let { Format.bytes(it) } ?: "", color = if (selected) Vf.AccentSoftText else Vf.Muted, fontSize = 12.sp, maxLines = 1)
++    }
++}
++
++@OptIn(ExperimentalMaterial3Api::class)
++@Composable
++private fun TrimBar(duration: Double, start: String, end: String, modifier: Modifier, onChange: (String, String) -> Unit) {
++    val s = (Clock.parse(start) ?: 0.0).coerceIn(0.0, duration).toFloat()
++    val e = (Clock.parse(end) ?: duration).coerceIn(0.0, duration).toFloat()
++    val full = start.isBlank() && end.isBlank()
++    Column(
++        modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))).padding(horizontal = 10.dp, vertical = 4.dp),
++    ) {
++        RangeSlider(
++            value = s..maxOf(s, e), valueRange = 0f..duration.toFloat(),
++            onValueChange = { r ->
++                val a = r.start.toDouble(); val b = r.endInclusive.toDouble()
++                val whole = a < 1.0 && b > duration - 1.0
++                onChange(if (whole || a < 1.0) "" else Clock.format(a), if (whole || b > duration - 1.0) "" else Clock.format(b))
++            },
++            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Vf.Accent, inactiveTrackColor = Vf.LineStrong),
++            modifier = Modifier.semantics { contentDescription = "Kırpma aralığı" },
++        )
++        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
++            Text(if (full) "Kırp: tamamı" else "Kırp: ${Clock.format(s.toDouble())} – ${Clock.format(e.toDouble())}", fontSize = 12.sp, color = Color(0xFFE4E4E7), modifier = Modifier.weight(1f))
++            Text("${Clock.format((e - s).toDouble())} seçili", fontSize = 12.sp, color = Color(0xFFE4E4E7))
++        }
++    }
++}
++
++@Composable
++private fun TrimFields(start: String, end: String, onChange: (String, String) -> Unit) {
++    var open by remember { mutableStateOf(start.isNotBlank() || end.isNotBlank()) }
++    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++        VfChip(if (open) "Kırpmayı kapat" else "Kırp (süre bilinmiyor)", { if (open) onChange("", ""); open = !open }, icon = VfIcons.Scissors, active = open)
++        AnimatedVisibility(open, enter = expandVertically(tween(VfMotionMs, easing = VfEase)) + fadeIn(), exit = shrinkVertically(tween(200)) + fadeOut()) {
++            val colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Vf.Accent, unfocusedBorderColor = Vf.Line, focusedLabelColor = Vf.AccentText, cursorColor = Vf.AccentText)
++            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                OutlinedTextField(start, { onChange(it, end) }, label = { Text("Başlangıç (ör. 1:30)") }, singleLine = true, modifier = Modifier.weight(1f),
++                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), colors = colors)
++                OutlinedTextField(end, { onChange(start, it) }, label = { Text("Bitiş") }, singleLine = true, modifier = Modifier.weight(1f),
++                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), colors = colors)
++            }
++        }
++    }
++}
++
++@Composable
++private fun OtherVideoRow(c: MediaCandidate, label: String, selected: Boolean, onClick: () -> Unit) {
++    Row(
++        Modifier.fillMaxWidth().background(if (selected) Vf.Surface2 else Color.Transparent).selectable(selected, role = Role.RadioButton, onClick = onClick)
++            .heightIn(min = 52.dp).padding(horizontal = 14.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        Box(
++            Modifier.size(18.dp).clip(CircleShape).then(if (selected) Modifier.background(Vf.Accent) else Modifier.border(2.dp, Vf.LineStrong, CircleShape)),
++            contentAlignment = Alignment.Center,
++        ) { if (selected) Icon(VfIcons.Play, null, tint = Color.White, modifier = Modifier.size(10.dp)) }
++        Text(
++            "$label · ${Urls.pathOnly(c.url).substringAfterLast('/').take(28).ifBlank { Labels.format(c) }}",
++            fontSize = 14.sp, color = if (selected) Vf.Text else Vf.TextSoft, maxLines = 1, overflow = TextOverflow.Ellipsis,
++            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
++        )
++        Text(Format.duration(c.durationSeconds).ifBlank { c.sizeBytes?.let(Format::bytes) ?: "" }, fontSize = 12.sp, color = Vf.Muted)
++    }
++}
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/DownloadsScreen.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/DownloadsScreen.kt
+new file mode 100644
+index 0000000..2595115
+--- /dev/null
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/DownloadsScreen.kt
+@@ -0,0 +1,279 @@
++package io.github.nursallahh.videofetcher.ui
++
++import androidx.compose.animation.AnimatedContent
++import androidx.compose.animation.core.animateFloatAsState
++import androidx.compose.animation.core.tween
++import androidx.compose.animation.fadeIn
++import androidx.compose.animation.fadeOut
++import androidx.compose.animation.togetherWith
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.PaddingValues
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxHeight
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.itemsIndexed
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.semantics.contentDescription
++import androidx.compose.ui.semantics.selected
++import androidx.compose.ui.semantics.semantics
++import androidx.compose.ui.text.SpanStyle
++import androidx.compose.ui.text.buildAnnotatedString
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.text.withStyle
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import io.github.nursallahh.videofetcher.core.model.JobState
++import io.github.nursallahh.videofetcher.core.model.VideoEffect
++import io.github.nursallahh.videofetcher.core.store.AppSettings
++import io.github.nursallahh.videofetcher.core.store.JobRecord
++import io.github.nursallahh.videofetcher.core.util.Format
++
++private enum class DlTab(val label: String) { Active("Aktif"), Waiting("Sırada"), Finished("Biten") }
++
++private fun JobRecord.tab(): DlTab = when (state) {
++    JobState.Preparing, JobState.Downloading, JobState.Merging, JobState.Saving -> DlTab.Active
++    JobState.Queued, JobState.Paused, JobState.Failed -> DlTab.Waiting
++    JobState.Done, JobState.Cancelled -> DlTab.Finished
++}
++
++private val connRe = Regex("""(\d+) bağlantı""")
++
++/** A4 yönetim paneli: toplam hız, özet kutular, Aktif / Sırada / Biten. */
++@Composable
++fun DownloadsScreen(
++    jobs: List<JobRecord>,
++    speeds: Map<String, Long>,
++    history: List<Long>,
++    settings: AppSettings,
++    vm: MainViewModel,
++    onOpenDrawer: () -> Unit,
++    onOpen: (String, String?) -> Unit,
++    onShare: (String, String?) -> Unit,
++) {
++    var tab by rememberSaveable { mutableStateOf(DlTab.Active) }
++    val byTab = jobs.groupBy { it.tab() }
++    val active = byTab[DlTab.Active].orEmpty()
++    val waiting = byTab[DlTab.Waiting].orEmpty()
++    val finished = byTab[DlTab.Finished].orEmpty()
++    val total = speeds.values.sum()
++    val connections = active.sumOf { connRe.find(it.message)?.groupValues?.get(1)?.toIntOrNull() ?: 1 }
++    val remaining = (active + waiting.filter { it.state != JobState.Failed }).sumOf { j -> ((j.totalBytes ?: j.candidate.sizeBytes ?: 0L) - j.downloadedBytes).coerceAtLeast(0) }
++    val eta = if (total > 0 && remaining > 0) Format.duration(remaining.toDouble() / total).ifBlank { "<1 sn" } else "—"
++    val anyRunning = jobs.any { it.isActive }
++
++    Column(Modifier.fillMaxSize().background(Vf.Bg)) {
++        VfHeader("İndirmeler", onNav = onOpenDrawer) {
++            if (anyRunning) VfButton("Tümünü duraklat", vm::pauseAll, kind = BtnKind.Outline, height = 40.dp)
++            else if (waiting.any { it.state == JobState.Paused }) VfButton("Tümünü sürdür", vm::resumeAll, kind = BtnKind.Outline, height = 40.dp)
++        }
++
++        // Özet
++        Column(
++            Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Vf.Surface).padding(16.dp),
++            verticalArrangement = Arrangement.spacedBy(14.dp),
++        ) {
++            Row(verticalAlignment = Alignment.Bottom) {
++                Column(Modifier.weight(1f)) {
++                    Text("Toplam hız", fontSize = 12.sp, color = Vf.Muted)
++                    val parts = Format.bytes(total).split(' ')
++                    Text(
++                        buildAnnotatedString {
++                            append(if (total > 0) parts.first() else "0")
++                            withStyle(SpanStyle(fontSize = 16.sp, color = Vf.Muted, fontWeight = FontWeight.Normal)) { append(" " + (if (total > 0) parts.getOrElse(1) { "" } else "MB") + "/s") }
++                        },
++                        fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Vf.Text,
++                    )
++                }
++                Sparkline(history, Modifier.width(76.dp).height(40.dp))
++            }
++            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                StatTile("${active.size}", "Aktif", Modifier.weight(1f))
++                StatTile("${waiting.size}", "Sırada", Modifier.weight(1f))
++                StatTile(if (active.isEmpty()) "0" else "$connections", "Bağlantı", Modifier.weight(1f))
++                StatTile(eta, "Kalan", Modifier.weight(1f))
++            }
++        }
++
++        // Sekmeler
++        Row(
++            Modifier.padding(12.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Vf.Surface).padding(4.dp),
++            horizontalArrangement = Arrangement.spacedBy(6.dp),
++        ) {
++            DlTab.entries.forEach { t ->
++                val n = when (t) { DlTab.Active -> active.size; DlTab.Waiting -> waiting.size; DlTab.Finished -> finished.size }
++                val sel = t == tab
++                Box(
++                    Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(9.dp)).background(if (sel) Vf.Accent else Color.Transparent)
++                        .semantics { selected = sel }.clickable(role = Role.Tab) { tab = t },
++                    contentAlignment = Alignment.Center,
++                ) { Text("${t.label} ($n)", color = if (sel) Color.White else Vf.TextSoft, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal, fontSize = 14.sp) }
++            }
++        }
++
++        AnimatedContent(tab, Modifier.weight(1f), transitionSpec = { fadeIn(tween(VfMotionMs)) togetherWith fadeOut(tween(160)) }, label = "dlTab") { t ->
++            val list = when (t) { DlTab.Active -> active; DlTab.Waiting -> waiting; DlTab.Finished -> finished }
++            LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
++                if (list.isEmpty()) item {
++                    Text(
++                        when (t) {
++                            DlTab.Active -> "Şu an inen bir şey yok. Tarayıcıda bir video bulup İndir'e dokunun."
++                            DlTab.Waiting -> "Sırada bekleyen iş yok."
++                            DlTab.Finished -> "Henüz biten indirme yok."
++                        },
++                        color = Vf.Muted, fontSize = 14.sp, modifier = Modifier.padding(8.dp),
++                    )
++                }
++                itemsIndexed(list, key = { _, j -> j.id }) { i, j ->
++                    JobCard(j, speeds[j.id], i, list.size, t == DlTab.Waiting, vm, onOpen, onShare, Modifier.animateItem())
++                }
++                if (t == DlTab.Finished && list.any { it.state == JobState.Done || it.state == JobState.Cancelled }) item {
++                    VfButton("Bitenleri listeden temizle", vm::clearFinished, Modifier.fillMaxWidth(), kind = BtnKind.Outline, height = 44.dp)
++                }
++            }
++        }
++
++        Row(
++            Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Vf.Surface)
++                .padding(horizontal = 14.dp, vertical = 4.dp),
++            verticalAlignment = Alignment.CenterVertically,
++        ) {
++            Column(Modifier.weight(1f)) {
++                Text("Yalnızca Wi-Fi", fontSize = 14.sp, color = Vf.Text)
++                Text("Kesilen indirmeler kaldığı yerden sürer", fontSize = 11.sp, color = Vf.Muted)
++            }
++            VfSwitch(settings.wifiOnly) { v -> vm.updateSettings { it.copy(wifiOnly = v) } }
++        }
++    }
++}
++
++@Composable
++private fun StatTile(value: String, label: String, modifier: Modifier) {
++    Column(modifier.clip(RoundedCornerShape(10.dp)).background(Vf.Surface2).padding(horizontal = 8.dp, vertical = 8.dp)) {
++        Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
++        Text(label, fontSize = 11.sp, color = Vf.Muted)
++    }
++}
++
++/** Son 12 saniyenin toplam hızı; en son çubuk en parlak. */
++@Composable
++private fun Sparkline(values: List<Long>, modifier: Modifier) {
++    val max = (values.maxOrNull() ?: 0L).coerceAtLeast(1L)
++    val padded = List(maxOf(0, 12 - values.size)) { 0L } + values.takeLast(12)
++    Row(modifier.semantics { contentDescription = "Son saniyelerin hız grafiği" }, horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
++        padded.forEachIndexed { i, v ->
++            val h by animateFloatAsState((v.toFloat() / max).coerceIn(0.08f, 1f), tween(VfMotionMs, easing = VfEase), label = "bar")
++            val c = when { i >= 10 -> Vf.AccentText; i >= 7 -> Vf.Accent; i >= 4 -> Color(0xFF9F1239); else -> Vf.LineStrong }
++            Box(Modifier.weight(1f).fillMaxHeight(h).clip(RoundedCornerShape(2.dp)).background(c))
++        }
++    }
++}
++
++@Composable
++private fun JobCard(
++    j: JobRecord, speed: Long?, index: Int, count: Int, reorder: Boolean, vm: MainViewModel,
++    onOpen: (String, String?) -> Unit, onShare: (String, String?) -> Unit, modifier: Modifier,
++) {
++    val failed = j.state == JobState.Failed
++    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Vf.Surface).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
++        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++            Column(Modifier.weight(1f)) {
++                Text(j.title, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Vf.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
++                Text(j.qualityLabel + optionsSummary(j), fontSize = 12.sp, color = Vf.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
++                Text(stateText(j), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (failed) Vf.Error else if (j.state == JobState.Done) Vf.Ok else Vf.AccentText)
++            }
++            if (reorder) {
++                VfIconButton(VfIcons.Up, "Yukarı taşı", { vm.move(j.id, -1) }, bg = Vf.Surface2, enabled = index > 0, size = 40.dp, iconSize = 18.dp)
++                VfIconButton(VfIcons.Down, "Aşağı taşı", { vm.move(j.id, +1) }, bg = Vf.Surface2, enabled = index < count - 1, size = 40.dp, iconSize = 18.dp)
++            }
++            when {
++                j.state in JobRecord.RUNNING || j.state == JobState.Queued -> {
++                    VfIconButton(VfIcons.Pause, "Duraklat", { vm.pause(j.id) }, bg = Vf.Surface2, iconSize = 18.dp)
++                    VfIconButton(VfIcons.Close, "İptal", { vm.cancel(j.id) }, bg = Vf.Surface2, iconSize = 18.dp)
++                }
++                j.state == JobState.Paused -> {
++                    VfIconButton(VfIcons.Play, "Sürdür", { vm.resume(j.id) }, bg = Vf.Accent, tint = Color.White, iconSize = 18.dp)
++                    VfIconButton(VfIcons.Close, "İptal", { vm.cancel(j.id) }, bg = Vf.Surface2, iconSize = 18.dp)
++                }
++                failed -> {
++                    VfIconButton(VfIcons.Retry, "Yeniden dene", { vm.resume(j.id) }, bg = Vf.Accent, tint = Color.White, iconSize = 18.dp)
++                    VfIconButton(VfIcons.Trash, "Listeden kaldır", { vm.remove(j.id) }, bg = Vf.Surface2, iconSize = 18.dp)
++                }
++                else -> VfIconButton(VfIcons.Trash, "Listeden kaldır", { vm.remove(j.id) }, bg = Vf.Surface2, iconSize = 18.dp)
++            }
++        }
++        if (j.isActive || j.state == JobState.Paused) {
++            val f by animateFloatAsState((j.fraction ?: 0.0).toFloat(), tween(400, easing = VfEase), label = "progress")
++            Box(
++                Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Vf.Line)
++                    .semantics { contentDescription = "İlerleme " + (j.fraction?.let { "yüzde ${(it * 100).toInt()}" } ?: "belirsiz") },
++            ) { Box(Modifier.fillMaxWidth(f).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(if (j.state == JobState.Paused) Vf.LineStrong else Vf.Accent)) }
++            Row {
++                Text(
++                    Format.bytes(j.downloadedBytes) + (j.totalBytes?.let { " / " + Format.bytes(it) } ?: "") + (j.fraction?.let { " · %${(it * 100).toInt()}" } ?: ""),
++                    fontSize = 12.sp, color = Vf.TextSoft, modifier = Modifier.weight(1f),
++                )
++                if (speed != null && speed > 0) {
++                    val left = j.totalBytes?.let { (it - j.downloadedBytes).coerceAtLeast(0) }
++                    Text(
++                        buildAnnotatedString {
++                            withStyle(SpanStyle(color = Vf.AccentText, fontWeight = FontWeight.SemiBold)) { append(Format.bytes(speed) + "/s") }
++                            left?.let { append(" · " + Format.duration(it.toDouble() / speed).ifBlank { "<1 sn" }) }
++                        },
++                        fontSize = 12.sp, color = Vf.TextSoft,
++                    )
++                }
++            }
++            if (j.message.isNotBlank()) Text(j.message, fontSize = 11.sp, color = Vf.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
++        }
++        j.error?.let { Text(it, color = Vf.Error, fontSize = 13.sp) }
++        j.warnings.forEach { Text("ⓘ $it", fontSize = 12.sp, color = Vf.Muted) }
++        val saved = j.savedUri
++        if (j.state == JobState.Done && saved != null) {
++            j.savedLocation?.let { Text("Kaydedildi: $it", fontSize = 12.sp, color = Vf.Muted, maxLines = 2) }
++            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                VfButton("Oynat", { onOpen(saved, j.mimeType) }, Modifier.weight(1f), leading = VfIcons.Play, height = 44.dp)
++                VfButton("Paylaş", { onShare(saved, j.mimeType) }, Modifier.weight(1f), kind = BtnKind.Secondary, leading = VfIcons.Share, height = 44.dp)
++            }
++        }
++    }
++}
++
++private fun optionsSummary(j: JobRecord): String = buildString {
++    j.options.trim?.let { append(" · kırpılmış ").append(Format.duration(it.startSeconds).ifBlank { "0:00" }).append("–").append(it.endSeconds?.let(Format::duration) ?: "son") }
++    j.options.subtitle?.let { append(" · altyazı") }
++    when (j.options.effect) { VideoEffect.HdrToSdr -> append(" · HDR→SDR"); VideoEffect.Cinema -> append(" · Sinema"); VideoEffect.None -> Unit }
++}
++
++private fun stateText(j: JobRecord): String = when (j.state) {
++    JobState.Queued -> if (j.message.isNotBlank() && j.message != "Sırada") "Sırada · ${j.message}" else "Sırada"
++    JobState.Preparing -> "Hazırlanıyor"
++    JobState.Downloading -> "İndiriliyor"
++    JobState.Merging -> "Birleştiriliyor"
++    JobState.Saving -> "Kaydediliyor"
++    JobState.Paused -> if (j.userPaused) "Duraklatıldı" else j.message.ifBlank { "Bekliyor" }
++    JobState.Done -> "Tamamlandı" + (j.totalBytes?.let { " · ${Format.bytes(it)}" } ?: "")
++    JobState.Failed -> "Başarısız"
++    JobState.Cancelled -> "İptal edildi"
++}
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Drawer.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Drawer.kt
+new file mode 100644
+index 0000000..e549901
+--- /dev/null
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Drawer.kt
+@@ -0,0 +1,144 @@
++package io.github.nursallahh.videofetcher.ui
++
++import androidx.compose.foundation.background
++import androidx.compose.foundation.border
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxHeight
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.navigationBarsPadding
++import androidx.compose.foundation.layout.statusBarsPadding
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.Icon
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.semantics.Role
++import androidx.compose.ui.semantics.selected
++import androidx.compose.ui.semantics.semantics
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import io.github.nursallahh.videofetcher.BuildConfig
++import io.github.nursallahh.videofetcher.core.store.BrowserTab
++import io.github.nursallahh.videofetcher.core.util.Format
++
++/** A2: Web Video Caster'daki gibi net etiketli sol menü; açık sekmeler ve depolama durumu da burada. */
++@Composable
++fun DrawerContent(
++    current: Tab,
++    activeDownloads: Int,
++    tabs: List<BrowserTab>,
++    activeTabId: String?,
++    freeBytes: Long?,
++    totalBytes: Long?,
++    onSelect: (Tab) -> Unit,
++    onSwitchTab: (String) -> Unit,
++    onCloseTab: (String) -> Unit,
++    onNewTab: () -> Unit,
++    onSettings: () -> Unit,
++    onClose: () -> Unit,
++) {
++    Column(
++        Modifier.fillMaxHeight().width(304.dp)
++            .clip(RoundedCornerShape(topEnd = 22.dp, bottomEnd = 22.dp)).background(Vf.Surface)
++            .statusBarsPadding().navigationBarsPadding(),
++    ) {
++        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
++            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Vf.Accent), contentAlignment = Alignment.Center) {
++                Icon(VfIcons.Download, null, tint = Color.White, modifier = Modifier.size(20.dp))
++            }
++            Column(Modifier.weight(1f).padding(start = 12.dp)) {
++                Text("VideoFetcher", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Vf.Text)
++                Text("sürüm ${BuildConfig.VERSION_NAME}", fontSize = 12.sp, color = Vf.Muted)
++            }
++            VfIconButton(VfIcons.Back, "Menüyü kapat", onClose, bg = Color.Transparent, tint = Vf.Muted)
++        }
++
++        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
++            Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
++                DrawerItem(VfIcons.Globe, "Tarayıcı", current == Tab.Find) { onSelect(Tab.Find) }
++                DrawerItem(VfIcons.Download, "İndirmeler", current == Tab.Queue, badge = activeDownloads.takeIf { it > 0 }) { onSelect(Tab.Queue) }
++                DrawerItem(VfIcons.Folder, "Dosyalarım", current == Tab.Files) { onSelect(Tab.Files) }
++                DrawerItem(VfIcons.Bookmark, "Yer imleri", current == Tab.Bookmarks) { onSelect(Tab.Bookmarks) }
++                DrawerItem(VfIcons.History, "Geçmiş", current == Tab.History) { onSelect(Tab.History) }
++            }
++
++            Text("AÇIK SEKMELER", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, color = Vf.Muted,
++                modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp))
++            Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
++                tabs.forEach { t ->
++                    val active = t.id == activeTabId
++                    Row(
++                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (active) Vf.Surface2 else Color.Transparent)
++                            .clickable(role = Role.Button) { onSwitchTab(t.id) }.heightIn(min = 48.dp).padding(start = 12.dp),
++                        verticalAlignment = Alignment.CenterVertically,
++                    ) {
++                        Box(Modifier.size(8.dp).clip(CircleShape).background(if (active) Vf.AccentText else Vf.LineStrong))
++                        Text(
++                            t.title.ifBlank { t.url.removePrefix("https://").removePrefix("www.") },
++                            fontSize = 14.sp, color = if (active) Vf.Text else Vf.TextSoft, maxLines = 1, overflow = TextOverflow.Ellipsis,
++                            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
++                        )
++                        VfIconButton(VfIcons.Close, "Sekmeyi kapat", { onCloseTab(t.id) }, bg = Color.Transparent, tint = Vf.Muted, size = 40.dp, iconSize = 16.dp)
++                    }
++                }
++                Row(
++                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, Vf.LineStrong, RoundedCornerShape(12.dp))
++                        .clickable(role = Role.Button, onClick = onNewTab).heightIn(min = 44.dp).padding(horizontal = 12.dp),
++                    verticalAlignment = Alignment.CenterVertically,
++                ) {
++                    Icon(VfIcons.Plus, null, tint = Vf.AccentText, modifier = Modifier.size(18.dp))
++                    Spacer(Modifier.width(8.dp))
++                    Text("Yeni sekme", color = Vf.AccentText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
++                }
++            }
++        }
++
++        Box(Modifier.fillMaxWidth().height(1.dp).background(Vf.Line))
++        Column(Modifier.padding(10.dp)) {
++            DrawerItem(VfIcons.Settings, "Ayarlar", false, onClick = onSettings)
++            if (freeBytes != null && totalBytes != null && totalBytes > 0) {
++                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
++                    Row { Text("Depolama", fontSize = 12.sp, color = Vf.Muted, modifier = Modifier.weight(1f)); Text("${Format.bytes(freeBytes)} boş", fontSize = 12.sp, color = Vf.Muted) }
++                    Spacer(Modifier.height(6.dp))
++                    Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Vf.Line)) {
++                        Box(Modifier.fillMaxWidth(((totalBytes - freeBytes).toFloat() / totalBytes).coerceIn(0f, 1f)).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Vf.AccentText))
++                    }
++                }
++            }
++        }
++    }
++}
++
++@Composable
++private fun DrawerItem(icon: ImageVector, label: String, selected: Boolean, badge: Int? = null, onClick: () -> Unit) {
++    Row(
++        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (selected) Vf.AccentSoft else Color.Transparent)
++            .semantics { this.selected = selected }
++            .clickable(role = Role.Tab, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 12.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        Icon(icon, null, tint = if (selected) Vf.AccentSoftText else Vf.Text, modifier = Modifier.size(20.dp))
++        Text(label, color = if (selected) Vf.AccentSoftText else Vf.Text, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
++            modifier = Modifier.weight(1f).padding(start = 14.dp))
++        badge?.let { CountBadge(it) }
++    }
++}
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/FilesScreen.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/FilesScreen.kt
+index dd1d1a4..001d6cb 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/FilesScreen.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/FilesScreen.kt
+@@ -6,70 +6,90 @@ import android.provider.MediaStore
+ import androidx.activity.compose.rememberLauncherForActivityResult
+ import androidx.activity.result.IntentSenderRequest
+ import androidx.activity.result.contract.ActivityResultContracts
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.PaddingValues
+ import androidx.compose.foundation.layout.Row
+ import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.lazy.LazyColumn
+ import androidx.compose.foundation.lazy.items
+-import androidx.compose.material.icons.Icons
+-import androidx.compose.material.icons.filled.Refresh
++import androidx.compose.foundation.lazy.itemsIndexed
++import androidx.compose.foundation.shape.RoundedCornerShape
+ import androidx.compose.material3.AlertDialog
+-import androidx.compose.material3.Button
+-import androidx.compose.material3.Card
+-import androidx.compose.material3.ExperimentalMaterial3Api
+ import androidx.compose.material3.Icon
+-import androidx.compose.material3.IconButton
+-import androidx.compose.material3.MaterialTheme
+-import androidx.compose.material3.OutlinedButton
+ import androidx.compose.material3.Text
+ import androidx.compose.material3.TextButton
+-import androidx.compose.material3.TopAppBar
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.rememberCoroutineScope
+ import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.semantics.Role
+ import androidx.compose.ui.text.font.FontWeight
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
+ import io.github.nursallahh.videofetcher.core.util.Format
+ import io.github.nursallahh.videofetcher.library.LibraryItem
+ import kotlinx.coroutines.launch
+ import java.text.DateFormat
+ import java.util.Date
+ 
+-/** "Dosyalar": masaüstündeki 📚 Kütüphane karşılığı (video + ses), oynat / paylaş / sil. */
+-@OptIn(ExperimentalMaterial3Api::class)
++/** "Dosyalarım": uygulamanın kaydettiği video ve sesler; oynat / paylaş / sil. */
+ @Composable
+-fun FilesScreen(ui: UiState, vm: MainViewModel, onOpen: (Uri, String?) -> Unit, onShare: (Uri, String?) -> Unit) {
++fun FilesScreen(ui: UiState, vm: MainViewModel, onOpenDrawer: () -> Unit, onOpen: (Uri, String?) -> Unit, onShare: (Uri, String?) -> Unit) {
+     val scope = rememberCoroutineScope()
+     var confirm by remember { mutableStateOf<LibraryItem?>(null) }
+     val deleteRequest = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { vm.refreshLibrary() }
+-    Column(Modifier.fillMaxSize()) {
+-        TopAppBar(title = { Text("Dosyalar") }, actions = { IconButton(onClick = vm::refreshLibrary) { Icon(Icons.Filled.Refresh, contentDescription = "Listeyi yenile") } })
+-        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
++    Column(Modifier.fillMaxSize().background(Vf.Bg)) {
++        VfHeader("Dosyalarım", subtitle = "${ui.library.size} dosya", onNav = onOpenDrawer) {
++            VfIconButton(VfIcons.Reload, "Listeyi yenile", vm::refreshLibrary)
++        }
++        LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+             if (ui.libraryLoading) item { LoadingRow("Yükleniyor…") }
+             if (!ui.libraryLoading && ui.library.isEmpty()) item {
+-                Text("Henüz indirilen dosya yok. Videolar Filmler/VideoFetcher, sesler Müzik/VideoFetcher klasörüne kaydedilir. Ayarlar'dan başka bir klasör seçtiyseniz dosyalar orada görünür.", style = MaterialTheme.typography.bodyMedium)
++                Text(
++                    "Henüz indirilen dosya yok. Videolar Filmler/VideoFetcher, sesler Müzik/VideoFetcher klasörüne kaydedilir. Ayarlar'dan başka bir klasör seçtiyseniz dosyalar orada görünür.",
++                    color = Vf.Muted, fontSize = 14.sp, modifier = Modifier.padding(8.dp),
++                )
+             }
+             items(ui.library, key = { it.uri.toString() }) { item ->
+-                Card {
+-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+-                        Text(item.name, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+-                        Text(listOfNotNull(if (item.mimeType.startsWith("audio")) "Ses" else "Video", Format.bytes(item.sizeBytes), Format.duration(item.durationMs / 1000.0).ifBlank { null },
+-                            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(item.dateAddedSec * 1000))).joinToString(" • "),
+-                            style = MaterialTheme.typography.bodySmall)
+-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                            Button(onClick = { onOpen(item.uri, item.mimeType) }) { Text("Oynat") }
+-                            OutlinedButton(onClick = { onShare(item.uri, item.mimeType) }) { Text("Paylaş") }
+-                            TextButton(onClick = { confirm = item }) { Text("Sil") }
++                Column(
++                    Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Vf.Surface).padding(14.dp),
++                    verticalArrangement = Arrangement.spacedBy(10.dp),
++                ) {
++                    Row(verticalAlignment = Alignment.CenterVertically) {
++                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
++                            Icon(if (item.mimeType.startsWith("audio")) VfIcons.Captions else VfIcons.Play, null, tint = Vf.AccentText, modifier = Modifier.size(18.dp))
++                        }
++                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
++                            Text(item.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Vf.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
++                            Text(
++                                listOfNotNull(
++                                    if (item.mimeType.startsWith("audio")) "Ses" else "Video", Format.bytes(item.sizeBytes),
++                                    Format.duration(item.durationMs / 1000.0).ifBlank { null },
++                                    DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(item.dateAddedSec * 1000)),
++                                ).joinToString(" · "),
++                                fontSize = 12.sp, color = Vf.Muted,
++                            )
+                         }
+                     }
++                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
++                        VfButton("Oynat", { onOpen(item.uri, item.mimeType) }, Modifier.weight(1f), leading = VfIcons.Play, height = 44.dp)
++                        VfButton("Paylaş", { onShare(item.uri, item.mimeType) }, Modifier.weight(1f), kind = BtnKind.Secondary, leading = VfIcons.Share, height = 44.dp)
++                        VfIconButton(VfIcons.Trash, "Sil", { confirm = item }, bg = Vf.Surface2)
++                    }
+                 }
+             }
+         }
+@@ -77,6 +97,7 @@ fun FilesScreen(ui: UiState, vm: MainViewModel, onOpen: (Uri, String?) -> Unit,
+     confirm?.let { item ->
+         AlertDialog(
+             onDismissRequest = { confirm = null },
++            containerColor = Vf.Surface2,
+             title = { Text("Dosya silinsin mi?") },
+             text = { Text("\"${item.name}\" cihazdan kalıcı olarak silinecek.") },
+             confirmButton = {
+@@ -90,9 +111,42 @@ fun FilesScreen(ui: UiState, vm: MainViewModel, onOpen: (Uri, String?) -> Unit,
+                             } else vm.showMessage("Bu dosya silinemedi (izin yok).")
+                         }
+                     }
+-                }) { Text("Sil") }
++                }) { Text("Sil", color = Vf.AccentText) }
+             },
+-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Vazgeç") } },
++            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Vazgeç", color = Vf.Text) } },
+         )
+     }
+ }
++
++/** Yer imleri ve geçmiş (sol menüden). */
++@Composable
++fun PagesScreen(history: Boolean, vm: MainViewModel, version: Int, onOpenDrawer: () -> Unit) {
++    // BrowserRepository her değişiklikte [version]'ı artırır; liste o zaman yeniden okunur.
++    val list = remember(version, history) { if (history) vm.browserStore.history() else vm.browserStore.bookmarks() }
++    Column(Modifier.fillMaxSize().background(Vf.Bg)) {
++        VfHeader(if (history) "Geçmiş" else "Yer imleri", onNav = onOpenDrawer) {
++            if (history && list.isNotEmpty()) VfButton("Temizle", vm::clearHistory, kind = BtnKind.Outline, height = 40.dp)
++        }
++        if (list.isEmpty()) {
++            Text(
++                if (history) "Geçmiş boş." else "Henüz yer imi yok. Tarayıcıda adres kutusundaki ⋮ menüsünden \"Yer imine ekle\"yi seçin.",
++                color = Vf.Muted, fontSize = 14.sp, modifier = Modifier.padding(20.dp),
++            )
++        }
++        LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
++            itemsIndexed(list, key = { i, p -> "$i|${p.url}" }) { _, p ->
++                Row(
++                    Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Vf.Surface)
++                        .clickable(role = Role.Button) { vm.openUrl(p.url) }.padding(horizontal = 14.dp, vertical = 10.dp),
++                    verticalAlignment = Alignment.CenterVertically,
++                ) {
++                    Icon(if (history) VfIcons.History else VfIcons.Bookmark, null, tint = Vf.Muted, modifier = Modifier.size(18.dp))
++                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
++                        Text(p.title.ifBlank { p.url }, color = Vf.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
++                        Text(p.url.removePrefix("https://"), color = Vf.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/FindScreen.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/FindScreen.kt
+deleted file mode 100644
+index 8586d4c..0000000
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/FindScreen.kt
++++ /dev/null
+@@ -1,261 +0,0 @@
+-package io.github.nursallahh.videofetcher.ui
+-
+-import android.annotation.SuppressLint
+-import android.view.ViewGroup
+-import android.webkit.WebView
+-import androidx.activity.compose.BackHandler
+-import androidx.compose.foundation.layout.Arrangement
+-import androidx.compose.foundation.layout.Box
+-import androidx.compose.foundation.layout.Column
+-import androidx.compose.foundation.layout.PaddingValues
+-import androidx.compose.foundation.layout.Row
+-import androidx.compose.foundation.layout.Spacer
+-import androidx.compose.foundation.layout.fillMaxSize
+-import androidx.compose.foundation.layout.fillMaxWidth
+-import androidx.compose.foundation.layout.height
+-import androidx.compose.foundation.layout.heightIn
+-import androidx.compose.foundation.layout.padding
+-import androidx.compose.foundation.layout.width
+-import androidx.compose.foundation.lazy.LazyColumn
+-import androidx.compose.foundation.lazy.LazyRow
+-import androidx.compose.foundation.lazy.items
+-import androidx.compose.foundation.selection.toggleable
+-import androidx.compose.foundation.text.KeyboardActions
+-import androidx.compose.foundation.text.KeyboardOptions
+-import androidx.compose.material.icons.Icons
+-import androidx.compose.material.icons.filled.Add
+-import androidx.compose.material.icons.filled.Close
+-import androidx.compose.material.icons.filled.Lock
+-import androidx.compose.material.icons.filled.MoreVert
+-import androidx.compose.material.icons.filled.Settings
+-import androidx.compose.material.icons.filled.Warning
+-import androidx.compose.material3.Button
+-import androidx.compose.material3.Checkbox
+-import androidx.compose.material3.DropdownMenu
+-import androidx.compose.material3.DropdownMenuItem
+-import androidx.compose.material3.ExperimentalMaterial3Api
+-import androidx.compose.material3.FilterChip
+-import androidx.compose.material3.HorizontalDivider
+-import androidx.compose.material3.Icon
+-import androidx.compose.material3.IconButton
+-import androidx.compose.material3.InputChip
+-import androidx.compose.material3.MaterialTheme
+-import androidx.compose.material3.ModalBottomSheet
+-import androidx.compose.material3.OutlinedButton
+-import androidx.compose.material3.OutlinedTextField
+-import androidx.compose.material3.Surface
+-import androidx.compose.material3.Text
+-import androidx.compose.material3.TextButton
+-import androidx.compose.material3.TopAppBar
+-import androidx.compose.runtime.Composable
+-import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.mutableStateOf
+-import androidx.compose.runtime.remember
+-import androidx.compose.runtime.rememberUpdatedState
+-import androidx.compose.runtime.saveable.rememberSaveable
+-import androidx.compose.runtime.setValue
+-import androidx.compose.ui.Alignment
+-import androidx.compose.ui.Modifier
+-import androidx.compose.ui.semantics.Role
+-import androidx.compose.ui.semantics.contentDescription
+-import androidx.compose.ui.semantics.semantics
+-import androidx.compose.ui.text.font.FontWeight
+-import androidx.compose.ui.text.input.ImeAction
+-import androidx.compose.ui.text.input.KeyboardType
+-import androidx.compose.ui.text.style.TextOverflow
+-import androidx.compose.ui.unit.dp
+-import androidx.compose.ui.viewinterop.AndroidView
+-import io.github.nursallahh.videofetcher.browser.MediaSniffer
+-import io.github.nursallahh.videofetcher.core.model.MediaCandidate
+-import io.github.nursallahh.videofetcher.core.store.AppSettings
+-import io.github.nursallahh.videofetcher.core.util.Format
+-import io.github.nursallahh.videofetcher.core.util.Relevance
+-
+-/**
+- * B1 "Bul": adres + Tara, sekmeler (F10), sayfa önizlemesi ve alaka sırasına göre bulunan akışlar.
+- * Çoklu seçim ile toplu sıraya ekleme; satırdaki "+" B2 seçeneklerini açar.
+- */
+-@OptIn(ExperimentalMaterial3Api::class)
+-@SuppressLint("SetJavaScriptEnabled")
+-@Composable
+-fun FindScreen(ui: UiState, settings: AppSettings, vm: MainViewModel, @Suppress("UNUSED_PARAMETER") browserVersion: Int) {
+-    var webView by remember { mutableStateOf<WebView?>(null) }
+-    var menu by remember { mutableStateOf(false) }
+-    var sheet by rememberSaveable { mutableStateOf<String?>(null) } // "bookmarks" | "history"
+-    val adBlock by rememberUpdatedState(settings.adBlock)
+-    val tabs = vm.browserStore.tabs()
+-    val activeTab = vm.browserStore.active()
+-
+-    BackHandler(enabled = webView?.canGoBack() == true) { webView?.goBack() }
+-
+-    Column(Modifier.fillMaxSize()) {
+-        TopAppBar(
+-            title = { Text("Bul") },
+-            actions = {
+-                FilterChip(selected = settings.adBlock, onClick = { vm.updateSettings { it.copy(adBlock = !it.adBlock) } },
+-                    label = { Text(if (settings.adBlock) "Reklam engeli açık" else "Reklam engeli kapalı") })
+-                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Diğer seçenekler") }
+-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+-                    DropdownMenuItem(text = { Text(if (ui.browserUrl != null && vm.browserStore.isBookmarked(ui.browserUrl)) "Yer iminden kaldır" else "Yer imine ekle") },
+-                        onClick = { menu = false; vm.toggleBookmark() }, enabled = ui.browserUrl != null)
+-                    DropdownMenuItem(text = { Text("Yer imleri") }, onClick = { menu = false; sheet = "bookmarks" })
+-                    DropdownMenuItem(text = { Text("Geçmiş") }, onClick = { menu = false; sheet = "history" })
+-                    DropdownMenuItem(text = { Text("Sayfayı yenile") }, onClick = { menu = false; webView?.reload() }, enabled = webView != null)
+-                    if (vm.externalExtractorName != null) DropdownMenuItem(text = { Text("yt-dlp ile tara") }, onClick = { menu = false; vm.extractWithYtDlp() })
+-                    DropdownMenuItem(text = { Text("Ayarlar") }, leadingIcon = { Icon(Icons.Filled.Settings, null) }, onClick = { menu = false; vm.openSettings() })
+-                }
+-            },
+-        )
+-        // Adres satırı
+-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+-            OutlinedTextField(
+-                value = ui.address, onValueChange = vm::onAddressChange, modifier = Modifier.weight(1f),
+-                singleLine = true, label = { Text("Adres ya da video bağlantısı") }, isError = ui.error != null,
+-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+-                keyboardActions = KeyboardActions(onGo = { vm.scan() }),
+-            )
+-            Button(onClick = vm::scan, enabled = !ui.analyzing, modifier = Modifier.height(56.dp)) { Text("Tara") }
+-        }
+-        // F10: sekme şeridi
+-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+-            items(tabs, key = { it.id }) { t ->
+-                InputChip(
+-                    selected = t.id == activeTab?.id, onClick = { vm.switchTab(t.id) },
+-                    label = { Text(t.title.ifBlank { t.url.removePrefix("https://").take(24) }, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(110.dp)) },
+-                    trailingIcon = { IconButton(onClick = { vm.closeTab(t.id) }) { Icon(Icons.Filled.Close, contentDescription = "Sekmeyi kapat") } },
+-                )
+-            }
+-            item { IconButton(onClick = vm::newTab) { Icon(Icons.Filled.Add, contentDescription = "Yeni sekme") } }
+-        }
+-        if (ui.analyzing || ui.extracting) LoadingRow(if (ui.extracting) "yt-dlp ile çözümleniyor…" else "İnceleniyor…")
+-        ui.error?.let { NoticeCard(Icons.Filled.Warning, "İncelenemedi", it, isError = true, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+-
+-        // Sayfa önizlemesi (gömülü tarayıcı)
+-        val url = ui.browserUrl
+-        if (url != null) {
+-            Box(Modifier.fillMaxWidth().weight(if (ui.hasResults) 0.9f else 2f)) {
+-                AndroidView(
+-                    modifier = Modifier.fillMaxSize().semantics { contentDescription = "Sayfa önizlemesi" },
+-                    factory = { ctx ->
+-                        WebView(ctx).apply {
+-                            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+-                            // `settings` burada ekranın AppSettings parametresini gösterir; WebView ayarları açıkça this üzerinden.
+-                            val web = this.settings
+-                            web.javaScriptEnabled = true
+-                            web.domStorageEnabled = true
+-                            web.mediaPlaybackRequiresUserGesture = true
+-                            web.setSupportMultipleWindows(true)
+-                            web.javaScriptCanOpenWindowsAutomatically = false
+-                            webChromeClient = object : android.webkit.WebChromeClient() {
+-                                override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?) = false
+-                            }
+-                            MediaSniffer(
+-                                onCandidate = vm::onBrowserCandidate, onDrm = vm::onBrowserDrm, onPageChanged = vm::onBrowserPageChanged,
+-                                onTitle = vm::onBrowserTitle, adBlockEnabled = { adBlock }, onSubtitle = vm::onBrowserSubtitle,
+-                            ).attach(this)
+-                            loadUrl(url)
+-                            webView = this
+-                        }
+-                    },
+-                    update = { wv -> if (wv.url != url && wv.originalUrl != url) wv.loadUrl(url) },
+-                    onRelease = { it.stopLoading(); it.destroy() },
+-                )
+-            }
+-        } else if (!ui.hasResults) {
+-            EmptyFindHint(Modifier.weight(1f))
+-        }
+-
+-        // Bulunan akışlar
+-        if (ui.hasResults || ui.protectedSystem != null) {
+-            Surface(tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth().weight(1.1f)) {
+-                LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+-                    ui.protectedSystem?.let { item { NoticeCard(Icons.Filled.Lock, "Korumalı içerik — indirilemez", "Bu video DRM ya da şifreleme ($it) ile korunuyor. VideoFetcher korumalı içeriği indirmez.", isError = true) } }
+-                    if (ui.hasResults) item {
+-                        Row(verticalAlignment = Alignment.Bottom) {
+-                            Text("Bu sayfada ${ui.all.size} akış", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+-                            Text("Alaka sırasıyla", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+-                        }
+-                    }
+-                    items(ui.primary, key = { it.id }) { c -> StreamRow(c, c.id in ui.selectedIds, { vm.toggleSelected(c.id) }, { vm.openOptions(c.id) }) }
+-                    if (ui.other.isNotEmpty()) {
+-                        item { Text("Düşük alakalı (reklam/önizleme olabilir)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+-                        items(ui.other, key = { it.id }) { c -> StreamRow(c, c.id in ui.selectedIds, { vm.toggleSelected(c.id) }, { vm.openOptions(c.id) }) }
+-                    }
+-                    if (ui.subtitles.isNotEmpty()) item { Text("Altyazı bulundu: " + ui.subtitles.joinToString { it.name }, style = MaterialTheme.typography.bodySmall) }
+-                    ui.warnings.forEach { w -> item { Text("ⓘ $w", style = MaterialTheme.typography.bodySmall) } }
+-                    if (ui.hasResults) item {
+-                        Button(onClick = vm::enqueueSelected, enabled = ui.selectedIds.isNotEmpty(), modifier = Modifier.fillMaxWidth().height(52.dp)) {
+-                            Text(if (ui.selectedIds.isEmpty()) "Sıraya eklemek için akış seçin" else "Seçilenleri sıraya ekle (${ui.selectedIds.size})")
+-                        }
+-                    }
+-                }
+-            }
+-        }
+-    }
+-
+-    sheet?.let { which ->
+-        ModalBottomSheet(onDismissRequest = { sheet = null }) {
+-            val list = if (which == "bookmarks") vm.browserStore.bookmarks() else vm.browserStore.history()
+-            Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).padding(horizontal = 16.dp)) {
+-                Row(verticalAlignment = Alignment.CenterVertically) {
+-                    Text(if (which == "bookmarks") "Yer imleri" else "Geçmiş", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+-                    if (which == "history" && list.isNotEmpty()) TextButton(onClick = { vm.clearHistory(); sheet = null }) { Text("Geçmişi temizle") }
+-                }
+-                if (list.isEmpty()) Text(if (which == "bookmarks") "Henüz yer imi yok." else "Geçmiş boş.", modifier = Modifier.padding(vertical = 16.dp))
+-                LazyColumn {
+-                    items(list) { p ->
+-                        TextButton(onClick = { sheet = null; vm.openUrl(p.url) }, modifier = Modifier.fillMaxWidth()) {
+-                            Column(Modifier.fillMaxWidth()) {
+-                                Text(p.title.ifBlank { p.url }, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+-                                Text(p.url, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+-                            }
+-                        }
+-                        HorizontalDivider()
+-                    }
+-                }
+-                Spacer(Modifier.height(24.dp))
+-            }
+-        }
+-    }
+-}
+-
+-@Composable
+-private fun EmptyFindHint(modifier: Modifier = Modifier) {
+-    Column(modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+-        Text("Nasıl çalışır?", style = MaterialTheme.typography.titleMedium)
+-        Text("• Doğrudan bir .m3u8, .mpd ya da video bağlantısı yapıştırıp Tara'ya dokunun.")
+-        Text("• Web sayfasıysa burada açılır; videoyu oynatın, bulunan akışlar aşağıda listelenir.")
+-        Text("• Başka bir uygulamadan Paylaş → VideoFetcher ile de bağlantı gönderebilirsiniz.")
+-        Text("• DRM ya da şifreyle korunan içerik indirilmez.")
+-    }
+-}
+-
+-@Composable
+-private fun StreamRow(c: MediaCandidate, selected: Boolean, onToggle: () -> Unit, onOptions: () -> Unit) {
+-    val label = if (c.audioOnly) "Yalnızca ses (M4A)" else Relevance.qualityLabel(c.resolution, c.url, c.protocol.name)
+-    val details = listOfNotNull(
+-        c.protocol.name.uppercase().replace("DIRECTFILE", "Dosya"),
+-        Format.duration(c.durationSeconds).ifBlank { null },
+-        c.sizeBytes?.let { (if (c.durationSeconds > 0) "~" else "") + Format.bytes(it) },
+-        if (c.separateAudioUrl != null && !c.audioOnly) "ayrı ses" else null,
+-        if (c.subtitles.isNotEmpty()) "altyazı" else null,
+-    ).joinToString(" • ")
+-    Surface(shape = MaterialTheme.shapes.medium, tonalElevation = if (selected) 3.dp else 0.dp, color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
+-        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+-            Row(
+-                Modifier.weight(1f).toggleable(value = selected, enabled = c.unsupportedReason == null, role = Role.Checkbox, onValueChange = { onToggle() }).padding(vertical = 8.dp),
+-                verticalAlignment = Alignment.CenterVertically,
+-            ) {
+-                Checkbox(checked = selected, onCheckedChange = null, enabled = c.unsupportedReason == null)
+-                Spacer(Modifier.width(8.dp))
+-                Column(Modifier.weight(1f)) {
+-                    Text(label, fontWeight = FontWeight.SemiBold)
+-                    Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+-                    c.unsupportedReason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+-                }
+-                RelevanceBadge(c.relevanceScore)
+-            }
+-            OutlinedButton(onClick = onOptions, enabled = c.unsupportedReason == null, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("Seçenekler") }
+-        }
+-    }
+-}
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/MainViewModel.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/MainViewModel.kt
+index 779ef3b..58fcfbd 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/MainViewModel.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/MainViewModel.kt
+@@ -28,8 +28,9 @@ import kotlinx.coroutines.flow.update
+ import kotlinx.coroutines.launch
+ import java.net.URLEncoder
+ 
+-/** UI B: alt gezinme Bul / Sıra / Dosyalar; B2 seçenekleri ve ayarlar tam ekran katman. */
+-enum class Tab { Find, Queue, Files }
++/** UI A "Kızıl Sahne": sol menü + tam ekran tarayıcı; indirme seçenekleri ve ayarlar tam ekran katman. */
++/** UI A: sol menüdeki bölümler. Tarayıcı (Find) hep bileşimde kalır, diğerleri onun üstüne açılır. */
++enum class Tab { Find, Queue, Files, Bookmarks, History }
+ enum class Overlay { None, Options, Settings }
+ 
+ /** B2 ekranının taslak seçimleri. */
+@@ -81,7 +82,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
+     @Volatile private var generation = 0L
+     private var analyzeJob: Job? = null
+ 
++    /** İş başına anlık hız (bayt/sn), saniyede bir örneklenir. */
++    private val _speeds = MutableStateFlow<Map<String, Long>>(emptyMap())
++    val speeds: StateFlow<Map<String, Long>> = _speeds.asStateFlow()
++    /** Son 12 saniyenin toplam hızı (yönetim panelindeki küçük grafik). */
++    private val _speedHistory = MutableStateFlow<List<Long>>(emptyList())
++    val speedHistory: StateFlow<List<Long>> = _speedHistory.asStateFlow()
++
+     init {
++        viewModelScope.launch {
++            var last = emptyMap<String, Pair<Long, Long>>() // id -> (bayt, zaman)
++            val smooth = HashMap<String, Double>()
++            while (true) {
++                val now = System.currentTimeMillis()
++                val running = jobs.value.filter { it.state in JobRecord.RUNNING }
++                val next = HashMap<String, Long>()
++                running.forEach { j ->
++                    val prev = last[j.id]
++                    if (prev != null && now > prev.second && j.downloadedBytes >= prev.first) {
++                        val inst = (j.downloadedBytes - prev.first) * 1000.0 / (now - prev.second)
++                        val v = smooth[j.id]?.let { it * 0.6 + inst * 0.4 } ?: inst
++                        smooth[j.id] = v; next[j.id] = v.toLong()
++                    }
++                }
++                smooth.keys.retainAll(running.map { it.id }.toSet())
++                last = running.associate { it.id to (it.downloadedBytes to now) }
++                _speeds.value = next
++                _speedHistory.value = (_speedHistory.value + next.values.sum()).takeLast(12)
++                kotlinx.coroutines.delay(1000)
++            }
++        }
+         // F10: son açık sekmeyi geri yükle
+         browserStore.active()?.let { t -> _ui.update { it.copy(browserUrl = t.url, address = t.url) } }
+     }
+@@ -269,6 +299,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
+         }
+     }
+ 
++    /** A1 "İndir": seçenek ekranını açmadan, varsayılanlarla (tercih edilen dilde altyazı dahil) hemen indirir. */
++    fun quickDownload(candidateId: String) {
++        val c = _ui.value.all.firstOrNull { it.id == candidateId } ?: return
++        c.unsupportedReason?.let { showMessage(it); return }
++        val pref = settings.value.preferredSubtitleLanguage
++        val sub = if (settings.value.saveSubtitles) c.subtitles.firstOrNull { it.language.startsWith(pref, true) } else null
++        when (graph.coordinator.enqueue(c, DownloadOptions(subtitle = sub), toFront = true)) {
++            is EnqueueResult.Added -> showMessage("İndirme başladı · İndirmeler'den takip edebilirsiniz")
++            EnqueueResult.Duplicate -> showMessage("Bu video zaten sırada ya da iniyor")
++        }
++    }
++
+     /** B1 "Seçilenleri sıraya ekle": varsayılan seçeneklerle (tercih edilen dilde altyazı dahil). */
+     fun enqueueSelected() {
+         val s = _ui.value
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/OptionsScreen.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/OptionsScreen.kt
+deleted file mode 100644
+index 101f76b..0000000
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/OptionsScreen.kt
++++ /dev/null
+@@ -1,158 +0,0 @@
+-package io.github.nursallahh.videofetcher.ui
+-
+-import androidx.activity.compose.BackHandler
+-import androidx.compose.foundation.layout.Arrangement
+-import androidx.compose.foundation.layout.Column
+-import androidx.compose.foundation.layout.ExperimentalLayoutApi
+-import androidx.compose.foundation.layout.FlowRow
+-import androidx.compose.foundation.layout.Row
+-import androidx.compose.foundation.layout.fillMaxSize
+-import androidx.compose.foundation.layout.fillMaxWidth
+-import androidx.compose.foundation.layout.height
+-import androidx.compose.foundation.layout.heightIn
+-import androidx.compose.foundation.layout.navigationBarsPadding
+-import androidx.compose.foundation.layout.padding
+-import androidx.compose.foundation.layout.widthIn
+-import androidx.compose.foundation.rememberScrollState
+-import androidx.compose.foundation.selection.selectable
+-import androidx.compose.foundation.selection.selectableGroup
+-import androidx.compose.foundation.text.KeyboardOptions
+-import androidx.compose.foundation.verticalScroll
+-import androidx.compose.material.icons.Icons
+-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+-import androidx.compose.material3.Button
+-import androidx.compose.material3.ExperimentalMaterial3Api
+-import androidx.compose.material3.HorizontalDivider
+-import androidx.compose.material3.Icon
+-import androidx.compose.material3.IconButton
+-import androidx.compose.material3.MaterialTheme
+-import androidx.compose.material3.OutlinedButton
+-import androidx.compose.material3.OutlinedTextField
+-import androidx.compose.material3.RadioButton
+-import androidx.compose.material3.Surface
+-import androidx.compose.material3.Text
+-import androidx.compose.material3.TextButton
+-import androidx.compose.material3.TopAppBar
+-import androidx.compose.runtime.Composable
+-import androidx.compose.ui.Alignment
+-import androidx.compose.ui.Modifier
+-import androidx.compose.ui.semantics.Role
+-import androidx.compose.ui.text.font.FontWeight
+-import androidx.compose.ui.text.input.KeyboardType
+-import androidx.compose.ui.text.style.TextOverflow
+-import androidx.compose.ui.unit.dp
+-import io.github.nursallahh.videofetcher.core.model.VideoEffect
+-import io.github.nursallahh.videofetcher.core.store.AppSettings
+-import io.github.nursallahh.videofetcher.core.util.Format
+-import io.github.nursallahh.videofetcher.core.util.Relevance
+-
+-/**
+- * B2 "Gelişmiş seçenekler": kalite ızgarası, ön ayar, kayıt yeri, dosya adı, altyazı (F4), zaman aralığı (F9),
+- * görüntü efekti (F12). "Sıraya ekle" ya da "Şimdi indir" (sıranın başına).
+- */
+-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+-@Composable
+-fun OptionsScreen(ui: UiState, settings: AppSettings, vm: MainViewModel, onPickTree: () -> Unit) {
+-    BackHandler { vm.closeOverlay() }
+-    val c = ui.draftCandidate
+-    val d = ui.draft
+-    Column(Modifier.fillMaxSize()) {
+-        TopAppBar(
+-            navigationIcon = { IconButton(onClick = vm::closeOverlay) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri") } },
+-            title = {
+-                Column {
+-                    Text(c?.title ?: ui.pageTitle ?: "Seçenekler", maxLines = 1, overflow = TextOverflow.Ellipsis)
+-                    c?.let { Text(listOfNotNull(it.protocol.name.uppercase(), Format.duration(it.durationSeconds).ifBlank { null }).joinToString(" • "), style = MaterialTheme.typography.bodySmall) }
+-                }
+-            },
+-        )
+-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+-            Section("KALİTE")
+-            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+-                ui.all.filter { it.unsupportedReason == null }.forEach { q ->
+-                    val sel = q.id == d.qualityId
+-                    Surface(
+-                        shape = MaterialTheme.shapes.medium,
+-                        color = if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+-                        border = androidx.compose.foundation.BorderStroke(if (sel) 2.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
+-                        modifier = Modifier.widthIn(min = 104.dp).heightIn(min = 64.dp).selectable(selected = sel, role = Role.RadioButton, onClick = { vm.editDraft { it.copy(qualityId = q.id) } }),
+-                    ) {
+-                        Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+-                            Text(if (q.audioOnly) "Ses" else Relevance.qualityLabel(q.resolution, q.url, q.protocol.name).substringBefore(' '), fontWeight = FontWeight.Bold)
+-                            Text(q.sizeBytes?.let { "~" + Format.bytes(it) } ?: q.protocol.name, style = MaterialTheme.typography.bodySmall)
+-                        }
+-                    }
+-                }
+-            }
+-            Text("Ön ayar: ${settings.preset.label} (Wi-Fi), ${settings.mobilePreset.label} (mobil veri)", style = MaterialTheme.typography.bodySmall)
+-
+-            HorizontalDivider()
+-            Section("KAYIT")
+-            SettingRow("Kaydetme yeri", settings.saveTreeLabel ?: "Filmler/VideoFetcher (ses: Müzik/VideoFetcher)") { TextButton(onClick = onPickTree) { Text("Değiştir") } }
+-            OutlinedTextField(
+-                value = settings.fileNameTemplate, onValueChange = { v -> vm.updateSettings { it.copy(fileNameTemplate = v) } },
+-                label = { Text("Dosya adı şablonu") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+-                supportingText = { Text("{başlık} {kalite} {tarih} {saat} {site}") },
+-            )
+-
+-            HorizontalDivider()
+-            Section("ALTYAZI")
+-            val subs = (c?.subtitles.orEmpty() + ui.subtitles).distinctBy { it.url }
+-            if (subs.isEmpty()) Text("Bu akış için altyazı bulunmadı.", style = MaterialTheme.typography.bodyMedium)
+-            else Column(Modifier.selectableGroup()) {
+-                RadioLine("Altyazı kaydetme", d.subtitleUrl == null) { vm.editDraft { it.copy(subtitleUrl = null) } }
+-                subs.forEach { s -> RadioLine("${s.name} (${s.language}) → .srt olarak kaydet", d.subtitleUrl == s.url) { vm.editDraft { it.copy(subtitleUrl = s.url) } } }
+-            }
+-
+-            HorizontalDivider()
+-            Section("ZAMAN ARALIĞI")
+-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                OutlinedTextField(d.trimStart, { v -> vm.editDraft { it.copy(trimStart = v) } }, label = { Text("Başlangıç") }, placeholder = { Text("0:00") },
+-                    singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+-                OutlinedTextField(d.trimEnd, { v -> vm.editDraft { it.copy(trimEnd = v) } }, label = { Text("Bitiş") }, placeholder = { Text(c?.durationSeconds?.takeIf { it > 0 }?.let(Format::duration) ?: "sona kadar") },
+-                    singleLine = true, modifier = Modifier.weight(1f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+-            }
+-            Text("Boş bırakılırsa videonun tamamı indirilir. Kesim kayıpsızdır ve anahtar kareden başlar.", style = MaterialTheme.typography.bodySmall)
+-
+-            if (c?.audioOnly != true) {
+-                HorizontalDivider()
+-                Section("GÖRÜNTÜ")
+-                Column(Modifier.selectableGroup()) {
+-                    RadioLine("Orijinal (kayıpsız, hızlı)", d.effect == VideoEffect.None) { vm.editDraft { it.copy(effect = VideoEffect.None) } }
+-                    RadioLine("HDR → SDR (yeniden kodlar, Android 10+)", d.effect == VideoEffect.HdrToSdr) { vm.editDraft { it.copy(effect = VideoEffect.HdrToSdr) } }
+-                    RadioLine("Sinema iyileştirme: kontrast + doygunluk (yeniden kodlar)", d.effect == VideoEffect.Cinema) { vm.editDraft { it.copy(effect = VideoEffect.Cinema) } }
+-                }
+-                if (d.effect != VideoEffect.None) Text("Yeniden kodlama uzun sürebilir ve pil tüketir.", style = MaterialTheme.typography.bodySmall, color = LocalStatus.current.warn)
+-            }
+-            d.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+-        }
+-        Surface(tonalElevation = 2.dp) {
+-            Row(Modifier.fillMaxWidth().padding(16.dp).navigationBarsPadding(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+-                OutlinedButton(onClick = { vm.submitOptions(now = false) }, enabled = c != null, modifier = Modifier.weight(1f).height(52.dp)) { Text("Sıraya ekle") }
+-                Button(onClick = { vm.submitOptions(now = true) }, enabled = c != null, modifier = Modifier.weight(1f).height(52.dp)) { Text("Şimdi indir") }
+-            }
+-        }
+-    }
+-}
+-
+-@Composable
+-fun Section(title: String) = Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+-
+-@Composable
+-fun RadioLine(label: String, selected: Boolean, onClick: () -> Unit) {
+-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = selected, role = Role.RadioButton, onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+-        RadioButton(selected = selected, onClick = null)
+-        Text(label, modifier = Modifier.padding(start = 8.dp))
+-    }
+-}
+-
+-@Composable
+-fun SettingRow(title: String, value: String, trailing: @Composable () -> Unit) {
+-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+-        Column(Modifier.weight(1f)) {
+-            Text(title, fontWeight = FontWeight.SemiBold)
+-            Text(value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+-        }
+-        trailing()
+-    }
+-}
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/QueueScreen.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/QueueScreen.kt
+deleted file mode 100644
+index 27238f2..0000000
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/QueueScreen.kt
++++ /dev/null
+@@ -1,146 +0,0 @@
+-package io.github.nursallahh.videofetcher.ui
+-
+-import androidx.compose.foundation.BorderStroke
+-import androidx.compose.foundation.layout.Arrangement
+-import androidx.compose.foundation.layout.Column
+-import androidx.compose.foundation.layout.PaddingValues
+-import androidx.compose.foundation.layout.Row
+-import androidx.compose.foundation.layout.fillMaxSize
+-import androidx.compose.foundation.layout.fillMaxWidth
+-import androidx.compose.foundation.layout.padding
+-import androidx.compose.foundation.lazy.LazyColumn
+-import androidx.compose.foundation.lazy.itemsIndexed
+-import androidx.compose.material.icons.Icons
+-import androidx.compose.material.icons.filled.KeyboardArrowDown
+-import androidx.compose.material.icons.filled.KeyboardArrowUp
+-import androidx.compose.material3.Button
+-import androidx.compose.material3.Card
+-import androidx.compose.material3.CardDefaults
+-import androidx.compose.material3.Checkbox
+-import androidx.compose.material3.ExperimentalMaterial3Api
+-import androidx.compose.material3.Icon
+-import androidx.compose.material3.IconButton
+-import androidx.compose.material3.LinearProgressIndicator
+-import androidx.compose.material3.MaterialTheme
+-import androidx.compose.material3.OutlinedButton
+-import androidx.compose.material3.Text
+-import androidx.compose.material3.TextButton
+-import androidx.compose.material3.TopAppBar
+-import androidx.compose.runtime.Composable
+-import androidx.compose.ui.Alignment
+-import androidx.compose.ui.Modifier
+-import androidx.compose.ui.graphics.Color
+-import androidx.compose.ui.semantics.contentDescription
+-import androidx.compose.ui.semantics.semantics
+-import androidx.compose.ui.text.font.FontWeight
+-import androidx.compose.ui.text.style.TextOverflow
+-import androidx.compose.ui.unit.dp
+-import io.github.nursallahh.videofetcher.core.model.JobState
+-import io.github.nursallahh.videofetcher.core.store.AppSettings
+-import io.github.nursallahh.videofetcher.core.store.JobRecord
+-import io.github.nursallahh.videofetcher.core.util.Format
+-
+-/** B3 "Sıra": durumlar metinle (yalnızca renkle değil); sıralama için erişilebilir yukarı/aşağı düğmeleri. */
+-@OptIn(ExperimentalMaterial3Api::class)
+-@Composable
+-fun QueueScreen(jobs: List<JobRecord>, settings: AppSettings, vm: MainViewModel, onOpen: (String, String?) -> Unit, onShare: (String, String?) -> Unit) {
+-    val remaining = jobs.filter { it.isActive || it.state == JobState.Paused }
+-    val left = remaining.sumOf { j -> ((j.totalBytes ?: j.candidate.sizeBytes ?: 0L) - j.downloadedBytes).coerceAtLeast(0) }
+-    Column(Modifier.fillMaxSize()) {
+-        TopAppBar(
+-            title = { Text("Sıra") },
+-            actions = {
+-                if (remaining.any { it.isActive }) TextButton(onClick = vm::pauseAll) { Text("Tümünü duraklat") }
+-                else if (remaining.isNotEmpty()) TextButton(onClick = vm::resumeAll) { Text("Tümünü sürdür") }
+-                if (jobs.any { it.state == JobState.Done || it.state == JobState.Cancelled }) TextButton(onClick = vm::clearFinished) { Text("Bitenleri temizle") }
+-            },
+-        )
+-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+-            Text("${jobs.size} iş • kalan ${Format.bytes(left)} • 1 aynı anda", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+-            Checkbox(checked = settings.wifiOnly, onCheckedChange = { v -> vm.updateSettings { it.copy(wifiOnly = v) } })
+-            Text("Yalnızca Wi-Fi", style = MaterialTheme.typography.bodyMedium)
+-        }
+-        if (jobs.isEmpty()) {
+-            Text("Sıra boş. Bul sekmesinde bir video bulup sıraya ekleyin.", modifier = Modifier.padding(24.dp))
+-        }
+-        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+-            itemsIndexed(jobs, key = { _, j -> j.id }) { i, j -> JobRow(j, i, jobs.size, vm, onOpen, onShare) }
+-            item { Text("Sıra uygulama kapansa da korunur; açılınca yarım kalan işler kaldığı yerden sürer.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+-        }
+-    }
+-}
+-
+-@Composable
+-private fun JobRow(j: JobRecord, index: Int, count: Int, vm: MainViewModel, onOpen: (String, String?) -> Unit, onShare: (String, String?) -> Unit) {
+-    val st = LocalStatus.current
+-    val (label, color) = stateText(j, st.running, st.warn, st.ok, MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onSurfaceVariant)
+-    Card(
+-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+-        border = BorderStroke(1.dp, if (j.state == JobState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline),
+-    ) {
+-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+-            Row(verticalAlignment = Alignment.CenterVertically) {
+-                Column {
+-                    IconButton(onClick = { vm.move(j.id, -1) }, enabled = index > 0) { Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Yukarı taşı") }
+-                    IconButton(onClick = { vm.move(j.id, +1) }, enabled = index < count - 1) { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Aşağı taşı") }
+-                }
+-                Column(Modifier.weight(1f)) {
+-                    Text(j.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+-                    Text(j.qualityLabel + optionsSummary(j), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+-                    Text(label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = color)
+-                }
+-            }
+-            if (j.isActive || j.state == JobState.Paused) {
+-                val f = j.fraction
+-                val desc = "İlerleme ${f?.let { "%" + (it * 100).toInt() } ?: "belirsiz"}"
+-                if (f == null && j.isActive) LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = desc })
+-                else LinearProgressIndicator(progress = { (f ?: 0.0).toFloat() }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = desc })
+-                if (j.downloadedBytes > 0) Text(Format.bytes(j.downloadedBytes) + (j.totalBytes?.let { " / " + Format.bytes(it) } ?: "") + " • " + j.message, style = MaterialTheme.typography.bodySmall)
+-            }
+-            j.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+-            j.savedLocation?.let { Text("Kaydedildi: $it", style = MaterialTheme.typography.bodySmall) }
+-            j.warnings.forEach { Text("ⓘ $it", style = MaterialTheme.typography.bodySmall) }
+-            val saved = j.savedUri
+-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                when {
+-                    j.state in JobRecord.RUNNING || j.state == JobState.Queued -> {
+-                        OutlinedButton(onClick = { vm.pause(j.id) }) { Text("Duraklat") }
+-                        TextButton(onClick = { vm.cancel(j.id) }) { Text("İptal") }
+-                    }
+-                    j.state == JobState.Paused -> {
+-                        Button(onClick = { vm.resume(j.id) }) { Text("Sürdür") }
+-                        TextButton(onClick = { vm.cancel(j.id) }) { Text("İptal") }
+-                    }
+-                    j.state == JobState.Failed -> {
+-                        Button(onClick = { vm.resume(j.id) }) { Text("Yeniden dene") }
+-                        TextButton(onClick = { vm.remove(j.id) }) { Text("Kaldır") }
+-                    }
+-                    j.state == JobState.Done && saved != null -> {
+-                        Button(onClick = { onOpen(saved, j.mimeType) }) { Text("Oynat") }
+-                        OutlinedButton(onClick = { onShare(saved, j.mimeType) }) { Text("Paylaş") }
+-                        TextButton(onClick = { vm.remove(j.id) }) { Text("Kaldır") }
+-                    }
+-                    else -> TextButton(onClick = { vm.remove(j.id) }) { Text("Kaldır") }
+-                }
+-            }
+-        }
+-    }
+-}
+-
+-private fun optionsSummary(j: JobRecord): String = buildString {
+-    j.options.trim?.let { append(" • ").append(Format.duration(it.startSeconds).ifBlank { "0:00" }).append("–").append(it.endSeconds?.let(Format::duration) ?: "son") }
+-    if (j.options.subtitle != null) append(" • altyazı")
+-    if (j.options.effect != io.github.nursallahh.videofetcher.core.model.VideoEffect.None) append(" • ").append(if (j.options.effect.name == "HdrToSdr") "HDR→SDR" else "Sinema")
+-}
+-
+-private fun stateText(j: JobRecord, running: Color, warn: Color, ok: Color, err: Color, muted: Color): Pair<String, Color> = when (j.state) {
+-    JobState.Queued -> (if (j.message.isNotBlank() && j.message != "Sırada") "Sırada • ${j.message}" else "Sırada") to muted
+-    JobState.Preparing -> "Hazırlanıyor" to running
+-    JobState.Downloading -> (j.fraction?.let { "İndiriliyor %${(it * 100).toInt()}" } ?: "İndiriliyor") to running
+-    JobState.Merging -> "Birleştiriliyor" to running
+-    JobState.Saving -> "Kaydediliyor" to running
+-    JobState.Paused -> (if (j.userPaused) "Duraklatıldı" else j.message.ifBlank { "Bekliyor" }) + (j.fraction?.let { " %${(it * 100).toInt()}" } ?: "") to warn
+-    JobState.Done -> "Tamamlandı" + (j.totalBytes?.let { " • ${Format.bytes(it)}" } ?: "") to ok
+-    JobState.Failed -> "Başarısız" to err
+-    JobState.Cancelled -> "İptal edildi" to muted
+-}
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/SettingsScreen.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/SettingsScreen.kt
+index d7b5182..e1f4640 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/SettingsScreen.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/SettingsScreen.kt
+@@ -1,6 +1,7 @@
+ package io.github.nursallahh.videofetcher.ui
+ 
+ import androidx.activity.compose.BackHandler
++import androidx.compose.foundation.background
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.fillMaxSize
+@@ -32,36 +33,33 @@ import io.github.nursallahh.videofetcher.core.util.QualityPreset
+ @Composable
+ fun SettingsScreen(settings: AppSettings, vm: MainViewModel, extractorName: String?, onPickTree: () -> Unit, onClearTree: () -> Unit) {
+     BackHandler { vm.closeOverlay() }
+-    Column(Modifier.fillMaxSize()) {
+-        TopAppBar(
+-            navigationIcon = { IconButton(onClick = vm::closeOverlay) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri") } },
+-            title = { Text("Ayarlar") },
+-        )
+-        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
++    Column(Modifier.fillMaxSize().background(Vf.Bg)) {
++        VfHeader("Ayarlar", navIcon = VfIcons.Back, navLabel = "Geri", onNav = vm::closeOverlay)
++        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+             Section("KALİTE ÖN AYARI")
+-            Text("Wi-Fi'de", style = MaterialTheme.typography.titleSmall)
++            Text("Wi-Fi'de", color = Vf.Text, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+             Column(Modifier.selectableGroup()) {
+                 QualityPreset.entries.forEach { p -> RadioLine(p.label, settings.preset == p) { vm.updateSettings { it.copy(preset = p) } } }
+             }
+-            Text("Mobil veride", style = MaterialTheme.typography.titleSmall)
++            Text("Mobil veride", color = Vf.Text, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+             Column(Modifier.selectableGroup()) {
+                 QualityPreset.entries.filter { it != QualityPreset.Ask }.forEach { p -> RadioLine(p.label, settings.mobilePreset == p) { vm.updateSettings { it.copy(mobilePreset = p) } } }
+             }
+-            HorizontalDivider()
++            VfDivider()
+             Section("AĞ")
+             SettingRow("Yalnızca Wi-Fi'de indir", "Mobil veride işler \"Wi-Fi bekleniyor\" durumunda bekler") {
+-                Switch(checked = settings.wifiOnly, onCheckedChange = { v -> vm.updateSettings { it.copy(wifiOnly = v) } })
++                VfSwitch(settings.wifiOnly) { v -> vm.updateSettings { it.copy(wifiOnly = v) } }
+             }
+             SettingRow("Ağ gelince otomatik yeniden dene", "Bağlantı koptuğu için duran işler kaldığı yerden sürer") {
+-                Switch(checked = settings.autoRetryOnNetwork, onCheckedChange = { v -> vm.updateSettings { it.copy(autoRetryOnNetwork = v) } })
++                VfSwitch(settings.autoRetryOnNetwork) { v -> vm.updateSettings { it.copy(autoRetryOnNetwork = v) } }
+             }
+             SettingRow("Reklam alan adlarını engelle", "Gömülü tarayıcıda bilinen reklam sunucuları yüklenmez") {
+-                Switch(checked = settings.adBlock, onCheckedChange = { v -> vm.updateSettings { it.copy(adBlock = v) } })
++                VfSwitch(settings.adBlock) { v -> vm.updateSettings { it.copy(adBlock = v) } }
+             }
+-            HorizontalDivider()
++            VfDivider()
+             Section("KAYIT")
+             SettingRow("Kaydetme yeri", settings.saveTreeLabel ?: "Filmler/VideoFetcher (ses: Müzik, altyazı: İndirilenler)") {
+-                TextButton(onClick = onPickTree) { Text("Seç") }
++                VfButton("Seç", onPickTree, kind = BtnKind.Outline, height = 40.dp)
+             }
+             if (settings.saveTreeUri != null) TextButton(onClick = onClearTree) { Text("Varsayılan klasöre dön") }
+             OutlinedTextField(
+@@ -71,15 +69,15 @@ fun SettingsScreen(settings: AppSettings, vm: MainViewModel, extractorName: Stri
+             )
+             TextButton(onClick = { vm.updateSettings { it.copy(fileNameTemplate = FileNameTemplate.DEFAULT) } }) { Text("Şablonu sıfırla") }
+             SettingRow("Altyazıyı otomatik kaydet", "Toplu eklemede tercih edilen dilde altyazı varsa .srt olarak kaydedilir") {
+-                Switch(checked = settings.saveSubtitles, onCheckedChange = { v -> vm.updateSettings { it.copy(saveSubtitles = v) } })
++                VfSwitch(settings.saveSubtitles) { v -> vm.updateSettings { it.copy(saveSubtitles = v) } }
+             }
+             OutlinedTextField(
+                 value = settings.preferredSubtitleLanguage, onValueChange = { v -> vm.updateSettings { it.copy(preferredSubtitleLanguage = v.take(8)) } },
+                 label = { Text("Tercih edilen altyazı dili") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+             )
+-            HorizontalDivider()
++            VfDivider()
+             Section("SÜRÜM")
+-            Text(if (extractorName != null) "Full sürüm: $extractorName ile sayfa çözümleme açık (GPL-3.0 bileşen içerir)." else "Lite sürüm: yt-dlp içermez.", style = MaterialTheme.typography.bodyMedium)
++            Text(if (extractorName != null) "Full sürüm: $extractorName ile sayfa çözümleme açık (GPL-3.0 bileşen içerir)." else "Lite sürüm: yt-dlp içermez.", color = Vf.TextSoft)
+         }
+     }
+ }
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Theme.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Theme.kt
+index b00b7c5..7787025 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Theme.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/Theme.kt
+@@ -1,49 +1,59 @@
+ package io.github.nursallahh.videofetcher.ui
+ 
+-import androidx.compose.foundation.isSystemInDarkTheme
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Typography
+ import androidx.compose.material3.darkColorScheme
+-import androidx.compose.material3.lightColorScheme
+ import androidx.compose.runtime.Composable
++import androidx.compose.runtime.CompositionLocalProvider
+ import androidx.compose.runtime.staticCompositionLocalOf
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.text.font.FontWeight
+ 
+ /**
+- * UI yönü B ("Kontrol") paleti: mavi vurgu, yeni/uyarı durumları için turuncu (mavi/turuncu, renk körlüğünde de ayrışır).
+- * Marka tutarlılığı için dinamik renk (Material You) kullanılmaz.
++ * UI yönü A "Kızıl Sahne": koyu zemin, kırmızı vurgu. Tasarım tuvalindeki renkler birebir.
++ * Video uygulaması olduğu için her zaman koyu tema (sistem açık temadayken de).
+  */
+-private val Light = lightColorScheme(
+-    primary = Color(0xFF1D4ED8), onPrimary = Color.White, primaryContainer = Color(0xFFDBEAFE), onPrimaryContainer = Color(0xFF1E3A8A),
+-    secondary = Color(0xFF4B5563), tertiary = Color(0xFF065F46), tertiaryContainer = Color(0xFFD1FAE5),
+-    background = Color(0xFFF3F5F9), onBackground = Color(0xFF0B1220), surface = Color(0xFFFFFFFF), onSurface = Color(0xFF0B1220),
+-    surfaceVariant = Color(0xFFE7ECF3), onSurfaceVariant = Color(0xFF4B5563), outline = Color(0xFFD7DCE5),
+-    error = Color(0xFF991B1B), errorContainer = Color(0xFFFDECEA), onErrorContainer = Color(0xFF7A1A10),
+-)
+-private val Dark = darkColorScheme(
+-    primary = Color(0xFF60A5FA), onPrimary = Color(0xFF0B1220), primaryContainer = Color(0xFF172554), onPrimaryContainer = Color(0xFFDBEAFE),
+-    secondary = Color(0xFFA3AEC2), tertiary = Color(0xFFA7F3D0), tertiaryContainer = Color(0xFF0C2E22),
+-    background = Color(0xFF0A0D14), onBackground = Color(0xFFF1F5F9), surface = Color(0xFF121826), onSurface = Color(0xFFF1F5F9),
+-    surfaceVariant = Color(0xFF1A2232), onSurfaceVariant = Color(0xFFA3AEC2), outline = Color(0xFF263042),
+-    error = Color(0xFFFECACA), errorContainer = Color(0xFF3B1215), onErrorContainer = Color(0xFFFECACA),
++object Vf {
++    val Bg = Color(0xFF0B0B0F)
++    val Page = Color(0xFF111116)
++    val Surface = Color(0xFF15151B)
++    val Surface2 = Color(0xFF1E1E26)
++    val Line = Color(0xFF2A2A33)
++    val LineStrong = Color(0xFF3F3F46)
++    val Text = Color(0xFFF4F4F6)
++    val TextSoft = Color(0xFFD4D4D8)
++    val Muted = Color(0xFFA1A1AA)
++    val Accent = Color(0xFFE11D48)      // dolgu (beyaz yazı 4,7:1)
++    val AccentText = Color(0xFFFB7185)  // koyu zemin üzerinde yazı/ikon
++    val AccentSoft = Color(0xFF2A1219)  // seçili satır zemini
++    val AccentSoftText = Color(0xFFFDA4AF)
++    val Ok = Color(0xFF86EFAC)
++    val Warn = Color(0xFFFDBA74)
++    val Error = Color(0xFFFCA5A5)
++}
++
++private val Scheme = darkColorScheme(
++    primary = Vf.Accent, onPrimary = Color.White, primaryContainer = Vf.AccentSoft, onPrimaryContainer = Vf.AccentSoftText,
++    secondary = Vf.TextSoft, tertiary = Vf.Ok,
++    background = Vf.Bg, onBackground = Vf.Text, surface = Vf.Surface, onSurface = Vf.Text,
++    surfaceVariant = Vf.Surface2, onSurfaceVariant = Vf.Muted, surfaceContainer = Vf.Surface, surfaceContainerHigh = Vf.Surface2,
++    surfaceContainerLow = Vf.Surface, outline = Vf.LineStrong, outlineVariant = Vf.Line,
++    error = Vf.Error, errorContainer = Color(0xFF3B1215), onErrorContainer = Vf.Error,
+ )
+ 
+-/** Durum renkleri (Material şemasında karşılığı olmayanlar). */
++/** Durum renkleri (eski ekranlarla uyum için korunur). */
+ data class StatusColors(val warn: Color, val warnContainer: Color, val ok: Color, val running: Color)
+-val LocalStatus = staticCompositionLocalOf { StatusColors(Color(0xFF9A3412), Color(0xFFFFEDD5), Color(0xFF065F46), Color(0xFF1E40AF)) }
++val LocalStatus = staticCompositionLocalOf { StatusColors(Vf.Warn, Color(0xFF431407), Vf.Ok, Vf.AccentText) }
+ 
+ @Composable
+ fun VideoFetcherTheme(content: @Composable () -> Unit) {
+-    val dark = isSystemInDarkTheme()
+     val base = Typography()
+     val type = base.copy(
+         titleLarge = base.titleLarge.copy(fontWeight = FontWeight.Bold),
+         titleMedium = base.titleMedium.copy(fontWeight = FontWeight.Bold),
++        headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.Bold),
+     )
+-    val status = if (dark) StatusColors(Color(0xFFFDBA74), Color(0xFF431407), Color(0xFFA7F3D0), Color(0xFF93C5FD))
+-    else StatusColors(Color(0xFF9A3412), Color(0xFFFFEDD5), Color(0xFF065F46), Color(0xFF1E40AF))
+-    androidx.compose.runtime.CompositionLocalProvider(LocalStatus provides status) {
+-        MaterialTheme(colorScheme = if (dark) Dark else Light, typography = type, content = content)
++    CompositionLocalProvider(LocalStatus provides StatusColors(Vf.Warn, Color(0xFF431407), Vf.Ok, Vf.AccentText)) {
++        MaterialTheme(colorScheme = Scheme, typography = type, content = content)
+     }
+ }
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/VfIcons.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/VfIcons.kt
+new file mode 100644
+index 0000000..502852f
+--- /dev/null
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/VfIcons.kt
+@@ -0,0 +1,47 @@
++package io.github.nursallahh.videofetcher.ui
++
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.SolidColor
++import androidx.compose.ui.graphics.StrokeCap
++import androidx.compose.ui.graphics.StrokeJoin
++import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.graphics.vector.addPathNodes
++import androidx.compose.ui.unit.dp
++
++/**
++ * Tasarım tuvalindeki çizgi ikonlar (24×24, 2 px çizgi). material-icons-extended eklemeden (APK boyutu)
++ * klasör, indir, yer imi gibi ikonlar için.
++ */
++object VfIcons {
++    private fun stroke(name: String, d: String, width: Float = 2f) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
++        .addPath(addPathNodes(d), stroke = SolidColor(Color.Black), strokeLineWidth = width, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
++        .build()
++
++    private fun fill(name: String, d: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
++        .addPath(addPathNodes(d), fill = SolidColor(Color.Black))
++        .build()
++
++    val Menu = stroke("menu", "M4 7h16M4 12h16M4 17h10")
++    val Back = stroke("back", "M15 6l-6 6 6 6")
++    val Close = stroke("close", "M6 6l12 12M18 6L6 18", 2.2f)
++    val Download = stroke("download", "M12 4v12M6 11l6 6 6-6M5 20h14", 2.4f)
++    val Globe = stroke("globe", "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18")
++    val Folder = stroke("folder", "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z")
++    val Bookmark = stroke("bookmark", "M6 4h12v16l-6-4-6 4z")
++    val History = stroke("history", "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2")
++    val Lock = stroke("lock", "M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2zM8 11V8a4 4 0 0 1 8 0v3")
++    val Settings = stroke("settings", "M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6zM19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z")
++    val Plus = stroke("plus", "M12 5v14M5 12h14")
++    val Check = stroke("check", "M5 12l5 5 9-10", 2.4f)
++    val Up = stroke("up", "M6 15l6-6 6 6")
++    val Down = stroke("down", "M6 9l6 6 6-6")
++    val Retry = stroke("retry", "M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5")
++    val Reload = stroke("reload", "M4 12a8 8 0 0 1 13.7-5.6L20 9M20 4v5h-5M20 12a8 8 0 0 1-13.7 5.6L4 15M4 20v-5h5")
++    val Share = stroke("share", "M16 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0zM4 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0zM16 19a2 2 0 1 0 4 0a2 2 0 1 0-4 0zM8 11l8-5M8 13l8 5")
++    val Trash = stroke("trash", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13")
++    val Play = fill("play", "M8 5v14l11-7z")
++    val Pause = fill("pause", "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z")
++    val Scissors = stroke("trim", "M6 4a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5zM6 15a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5zM8 8l12 10M8 16L20 6")
++    val Captions = stroke("captions", "M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM7 12h4M13 12h4M7 15h10")
++    val Sparkle = stroke("effect", "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z")
++}
+diff --git a/android/app/src/main/res/values-night/colors.xml b/android/app/src/main/res/values-night/colors.xml
+index ec88829..0f320a8 100644
+--- a/android/app/src/main/res/values-night/colors.xml
++++ b/android/app/src/main/res/values-night/colors.xml
+@@ -1,4 +1,4 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <color name="bg">#FF07090F</color>
++    <color name="bg">#FF0B0B0F</color>
+ </resources>
+diff --git a/android/app/src/main/res/values/colors.xml b/android/app/src/main/res/values/colors.xml
+index c4cf616..3c0abf6 100644
+--- a/android/app/src/main/res/values/colors.xml
++++ b/android/app/src/main/res/values/colors.xml
+@@ -1,5 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <color name="bg">#FFF7F9FC</color>
++    <color name="bg">#FF0B0B0F</color>
+     <color name="ic_bg">#FF0F172A</color>
+ </resources>
+diff --git a/android/app/src/main/res/values/themes.xml b/android/app/src/main/res/values/themes.xml
+index fdaf52a..638efe8 100644
+--- a/android/app/src/main/res/values/themes.xml
++++ b/android/app/src/main/res/values/themes.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <style name="Theme.VideoFetcher" parent="android:Theme.Material.Light.NoActionBar">
++    <style name="Theme.VideoFetcher" parent="android:Theme.Material.NoActionBar">
+         <item name="android:statusBarColor">@android:color/transparent</item>
+         <item name="android:navigationBarColor">@android:color/transparent</item>
+         <item name="android:windowBackground">@color/bg</item>
+diff --git a/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/download/AdaptiveGate.kt b/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/download/AdaptiveGate.kt
+index ef8f976..b794ce7 100644
+--- a/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/download/AdaptiveGate.kt
++++ b/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/download/AdaptiveGate.kt
+@@ -5,9 +5,10 @@ import java.util.concurrent.atomic.AtomicInteger
+ 
+ /**
+  * `HighSpeedDownloadManager.AdaptiveChannelGate` (AIMD) portu.
+- * Mobil için sınırlar 2…8 (masaüstü 8…64): hücresel ağ, pil ve CDN hız sınırları.
++ * Sınırlar 4…32 (masaüstü 8…64). Başarılı her 3 parçada +2 bağlantı; 429/503 ya da hata görülünce yarıya iner.
++ * Eski sürüm 2…8 aralığındaydı ve büyük parçalar 2,5 sn'den uzun sürdüğü için hiç artmıyordu (0.2'deki yavaşlığın ana nedeni).
+  */
+-class AdaptiveGate(initial: Int, private val min: Int = 2, private val max: Int = 8) {
++class AdaptiveGate(initial: Int, private val min: Int = 4, private val max: Int = 32) {
+     private val lock = Any()
+     @Volatile var currentLimit: Int = initial.coerceIn(min, max); private set
+     private var active = 0
+@@ -26,9 +27,10 @@ class AdaptiveGate(initial: Int, private val min: Int = 2, private val max: Int
+     fun release() = synchronized(lock) { if (active > 0) { active--; activeCount.decrementAndGet() } }
+ 
+     fun reportSuccess(elapsedMs: Long) = synchronized(lock) {
+-        if (elapsedMs > 2500) return@synchronized
++        // Yalnızca aşırı yavaş parçalar (sunucu boğuluyor olabilir) artışı durdurur; parça boyu büyüdükçe süre doğal olarak uzar.
++        if (elapsedMs > 30_000) { successStreak = 0; return@synchronized }
+         successStreak++
+-        if (successStreak >= 6 && currentLimit < max) { currentLimit++; successStreak = 0 }
++        if (successStreak >= 3 && currentLimit < max) { currentLimit = minOf(max, currentLimit + 2); successStreak = 0 }
+     }
+ 
+     fun reportThrottle() = synchronized(lock) { successStreak = 0; currentLimit = maxOf(min, currentLimit / 2) }
+diff --git a/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/download/HlsSegmentDownloader.kt b/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/download/HlsSegmentDownloader.kt
+index 7a10126..cac3c87 100644
+--- a/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/download/HlsSegmentDownloader.kt
++++ b/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/download/HlsSegmentDownloader.kt
+@@ -37,7 +37,7 @@ class HlsSegmentDownloader(
+         headers: Map<String, String>,
+         workDir: File,
+         listener: ProgressListener?,
+-        initialChannels: Int = 4,
++        initialChannels: Int = 16,
+     ): List<File> = withContext(Dispatchers.IO) {
+         if (segments.isEmpty()) throw DownloadException(ErrorKind.Unsupported, "HLS segment listesi boş.")
+         workDir.mkdirs()
+diff --git a/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/download/RangeDownloader.kt b/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/download/RangeDownloader.kt
+index ddd3c20..70722d1 100644
+--- a/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/download/RangeDownloader.kt
++++ b/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/download/RangeDownloader.kt
+@@ -70,7 +70,7 @@ class RangeDownloader(
+         headers: Map<String, String>,
+         destination: File,
+         listener: ProgressListener?,
+-        initialChannels: Int = 4,
++        initialChannels: Int = 16,
+         resume: Boolean = false,
+     ): File = withContext(Dispatchers.IO) {
+         val probe = probe(url, headers)
+diff --git a/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/store/Stores.kt b/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/store/Stores.kt
+index 78c23d3..3bb4b8e 100644
+--- a/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/store/Stores.kt
++++ b/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/store/Stores.kt
+@@ -1,5 +1,7 @@
+ package io.github.nursallahh.videofetcher.core.store
+ 
++import io.github.nursallahh.videofetcher.core.util.Labels
++
+ import io.github.nursallahh.videofetcher.core.model.DownloadOptions
+ import io.github.nursallahh.videofetcher.core.model.ErrorKind
+ import io.github.nursallahh.videofetcher.core.model.JobState
+@@ -65,7 +67,7 @@ class DownloadQueue(initial: List<JobRecord> = emptyList()) {
+             return EnqueueResult.Duplicate
+         }
+         val id = Ids.short()
+-        val label = if (c.audioOnly) "Yalnızca ses" else Relevance.qualityLabel(c.resolution, c.url, c.protocol.name)
++        val label = Labels.quality(c) + " · " + Labels.format(c)
+         jobs += JobRecord(id, c, options, c.title, label, JobState.Queued, message = "Sırada")
+         EnqueueResult.Added(id)
+     }
+diff --git a/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/util/Labels.kt b/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/util/Labels.kt
+new file mode 100644
+index 0000000..81f1afd
+--- /dev/null
++++ b/android/core/src/main/kotlin/io/github/nursallahh/videofetcher/core/util/Labels.kt
+@@ -0,0 +1,73 @@
++package io.github.nursallahh.videofetcher.core.util
++
++import io.github.nursallahh.videofetcher.core.model.MediaCandidate
++import io.github.nursallahh.videofetcher.core.model.StreamProtocol
++import io.github.nursallahh.videofetcher.core.model.SubtitleTrack
++import java.util.Locale
++
++/**
++ * Kullanıcıya gösterilen kısa adlar. 0.2'deki "Otomatik (DIRECTFILE)", "Alaka %55", "Altyazı (und) (und)"
++ * gibi teknik etiketlerin yerini alır.
++ */
++object Labels {
++    private val TR = Locale.forLanguageTag("tr-TR")
++
++    /** "1080p", "720p", "4K", "Ses"; çözünürlük bilinmiyorsa null. */
++    fun height(c: MediaCandidate): Int? {
++        if (c.audioOnly) return null
++        val q = Relevance.qualityLabel(c.resolution, c.url, c.protocol.name)
++        return Regex("""(\d{3,4})p""").find(q)?.groupValues?.get(1)?.toIntOrNull()
++    }
++
++    fun quality(c: MediaCandidate): String = when {
++        c.audioOnly -> "Ses"
++        else -> when (val h = height(c)) {
++            null -> "Video"
++            2160 -> "4K"
++            1440 -> "2K"
++            else -> "${h}p"
++        }
++    }
++
++    /**
++     * Bir listedeki adaylar için kısa ad. Çözünürlüğü bilinmeyen birden fazla aday varsa boyuta göre
++     * "Yüksek / Orta / Düşük" (4+ ise "Seçenek n") verilir; böylece listede üç kez "Video" görünmez.
++     */
++    fun qualities(list: List<MediaCandidate>): Map<String, String> {
++        val out = LinkedHashMap<String, String>()
++        val unknown = list.filter { !it.audioOnly && height(it) == null }.sortedByDescending { it.sizeBytes ?: it.bandwidthBps ?: 0L }
++        val names = when (unknown.size) {
++            0, 1 -> listOf("Video")
++            2 -> listOf("Yüksek", "Düşük")
++            3 -> listOf("Yüksek", "Orta", "Düşük")
++            else -> unknown.indices.map { "Seçenek ${it + 1}" }
++        }
++        unknown.forEachIndexed { i, c -> out[c.id] = names[i] }
++        list.forEach { c -> if (c.id !in out) out[c.id] = quality(c) }
++        return out
++    }
++
++    /** Çıktı biçimi: "MP4", "WEBM", "HLS → MP4", "M4A". */
++    fun format(c: MediaCandidate): String = when {
++        c.audioOnly -> "M4A"
++        c.protocol == StreamProtocol.Hls -> "HLS → MP4"
++        c.protocol == StreamProtocol.Dash -> "DASH → MP4"
++        else -> Regex("""\.(mp4|m4v|webm|mkv|mov|3gp)$""", RegexOption.IGNORE_CASE).find(Urls.pathOnly(c.url))
++            ?.groupValues?.get(1)?.uppercase() ?: "MP4"
++    }
++
++    /** "Türkçe", "English"; dil kodu yoksa ya da "und" ise adı, o da yoksa "Altyazı n". */
++    fun subtitle(t: SubtitleTrack, index: Int): String {
++        val code = t.language.trim().lowercase()
++        val lang = if (code.isBlank() || code == "und" || code == "unknown") null
++            else Locale.forLanguageTag(code).getDisplayLanguage(TR).takeIf { it.isNotBlank() && !it.equals(code, true) }
++                ?.replaceFirstChar { it.titlecase(TR) }
++        val name = t.name.trim().takeIf { it.isNotBlank() && !it.equals(code, true) && !it.equals("und", true) && !it.equals(lang, true) }
++        return when {
++            lang != null && name != null -> "$lang · $name"
++            lang != null -> lang
++            name != null -> name
++            else -> "Altyazı ${index + 1}"
++        }
++    }
++}
+diff --git a/android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/DownloadIntegrationTests.kt b/android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/DownloadIntegrationTests.kt
+index 006e908..083794a 100644
+--- a/android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/DownloadIntegrationTests.kt
++++ b/android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/DownloadIntegrationTests.kt
+@@ -36,7 +36,7 @@ class DownloadIntegrationTests {
+     private lateinit var server: TestServer
+     private lateinit var work: File
+     private val http = UrlConnectionFetcher(readTimeoutMs = 5_000)
+-    private val progress = Collections.synchronizedList(mutableListOf<DownloadProgress>())
++    private val progress = java.util.concurrent.CopyOnWriteArrayList<DownloadProgress>()
+ 
+     @Before fun setUp() {
+         server = TestServer(Fixtures.root)
+diff --git a/android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/FeatureTests.kt b/android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/FeatureTests.kt
+index bdb17b7..f70fa5c 100644
+--- a/android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/FeatureTests.kt
++++ b/android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/FeatureTests.kt
+@@ -77,7 +77,7 @@ class FeatureTests {
+         server.mode = TestServer.Mode.Slow; server.slowDelayMs = 4
+         val src = File(Fixtures.root, "media/big.mp4")
+         val dest = File(work, "o.mp4")
+-        val prog = Collections.synchronizedList(mutableListOf<DownloadProgress>())
++        val prog = java.util.concurrent.CopyOnWriteArrayList<DownloadProgress>()
+         val d = async(Dispatchers.IO) { RangeDownloader(http).download(server.url("media/big.mp4"), emptyMap(), dest, { prog += it }, resume = true) }
+         // Parça (2 MB) düzeyinde devam: en az iki parça tamamlanınca iptal et.
+         val stateFile = File(dest.path + ".part.state")
+@@ -97,7 +97,7 @@ class FeatureTests {
+         val dir = File(Fixtures.root, "media").also { File(it, "changing.bin").writeBytes(File(it, "big.mp4").readBytes()) }
+         server.mode = TestServer.Mode.Slow; server.slowDelayMs = 4
+         val dest = File(work, "c.bin")
+-        val prog = Collections.synchronizedList(mutableListOf<DownloadProgress>())
++        val prog = java.util.concurrent.CopyOnWriteArrayList<DownloadProgress>()
+         val d = async(Dispatchers.IO) { RangeDownloader(http).download(server.url("media/changing.bin"), emptyMap(), dest, { prog += it }, resume = true) }
+         withTimeout(20_000) { while (prog.none { (it.fraction ?: 0.0) > 0.3 }) delay(10) }
+         d.cancel(); runCatching { d.await() }
+@@ -117,7 +117,7 @@ class FeatureTests {
+         val src = File(Fixtures.root, "media/sample.mp4") // < 2 MB: tek akış yolu
+         assertTrue(src.length() < RangeDownloader.chunkSizeFor(0))
+         val dest = File(work, "s.mp4")
+-        val prog = Collections.synchronizedList(mutableListOf<DownloadProgress>())
++        val prog = java.util.concurrent.CopyOnWriteArrayList<DownloadProgress>()
+         val d = async(Dispatchers.IO) { RangeDownloader(http).download(server.url("media/sample.mp4"), emptyMap(), dest, { prog += it }, resume = true) }
+         withTimeout(20_000) { while (prog.none { (it.fraction ?: 0.0) > 0.4 }) delay(10) }
+         d.cancel(); runCatching { d.await() }
+@@ -133,7 +133,7 @@ class FeatureTests {
+         server.mode = TestServer.Mode.Slow; server.slowDelayMs = 30
+         val job = File(work, "job")
+         val opts = DownloadOptions(resumable = true)
+-        val prog = Collections.synchronizedList(mutableListOf<DownloadProgress>())
++        val prog = java.util.concurrent.CopyOnWriteArrayList<DownloadProgress>()
+         val d = async(Dispatchers.IO) { DownloadPipeline(http, FfmpegRemuxer()).run(cand(server.url("hlsmuxed/index.m3u8"), StreamProtocol.Hls), job, { prog += it }, opts) }
+         withTimeout(30_000) { while (prog.none { (it.fraction ?: 0.0) > 0.3 }) delay(10) }
+         d.cancel(); runCatching { d.await() }
+diff --git a/android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/LabelAndSpeedTests.kt b/android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/LabelAndSpeedTests.kt
+new file mode 100644
+index 0000000..d64ab5c
+--- /dev/null
++++ b/android/core/src/test/kotlin/io/github/nursallahh/videofetcher/core/LabelAndSpeedTests.kt
+@@ -0,0 +1,47 @@
++package io.github.nursallahh.videofetcher.core
++
++import io.github.nursallahh.videofetcher.core.download.AdaptiveGate
++import io.github.nursallahh.videofetcher.core.model.MediaCandidate
++import io.github.nursallahh.videofetcher.core.model.StreamProtocol
++import io.github.nursallahh.videofetcher.core.model.SubtitleTrack
++import io.github.nursallahh.videofetcher.core.util.Labels
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class LabelAndSpeedTests {
++    private fun c(id: String, url: String, res: String = "", size: Long? = null, audio: Boolean = false, p: StreamProtocol = StreamProtocol.DirectFile) =
++        MediaCandidate(id = id, url = url, title = "t", protocol = p, resolution = res, sizeBytes = size, audioOnly = audio)
++
++    @Test fun qualityNamesAreHumanReadable() {
++        assertEquals("1080p", Labels.quality(c("a", "https://x/v.mp4", "1920x1080")))
++        assertEquals("720p", Labels.quality(c("a", "https://x/720p/index.m3u8", "HLS", p = StreamProtocol.Hls)))
++        assertEquals("Ses", Labels.quality(c("a", "https://x/a.m4a", audio = true)))
++        assertEquals("Video", Labels.quality(c("a", "https://x/v.mp4")))
++        assertEquals("MP4", Labels.format(c("a", "https://x/v.mp4?token=1")))
++        assertEquals("WEBM", Labels.format(c("a", "https://x/v.webm")))
++        assertEquals("HLS → MP4", Labels.format(c("a", "https://x/i.m3u8", p = StreamProtocol.Hls)))
++        Unit
++    }
++
++    @Test fun unknownResolutionsGetDistinctNamesBySize() {
++        val m = Labels.qualities(listOf(c("s", "https://x/1.mp4", size = 147), c("l", "https://x/2.mp4", size = 389), c("m", "https://x/3.mp4", size = 243)))
++        assertEquals("Yüksek", m["l"]); assertEquals("Orta", m["m"]); assertEquals("Düşük", m["s"])
++    }
++
++    @Test fun subtitleNames() {
++        assertEquals("Türkçe", Labels.subtitle(SubtitleTrack("tr", "tr", "u", "vtt"), 0))
++        assertEquals("Altyazı 2", Labels.subtitle(SubtitleTrack("und", "und", "u", "vtt"), 1))
++        assertEquals("Fansub", Labels.subtitle(SubtitleTrack("", "Fansub", "u", "vtt"), 0))
++    }
++
++    @Test fun gateRampsUpEvenForSlowLargeChunks() {
++        val g = AdaptiveGate(16)
++        repeat(30) { g.reportSuccess(6_000) } // 8 MB parça ~6 sn: eski kural bunu "başarı" saymıyordu
++        assertEquals(32, g.currentLimit)
++        g.reportThrottle()
++        assertEquals(16, g.currentLimit)
++        val low = AdaptiveGate(1)
++        assertTrue(low.currentLimit >= 4)
++    }
++}
+diff --git a/android/docs/05-surum-0.3-ui-a-ve-hiz.md b/android/docs/05-surum-0.3-ui-a-ve-hiz.md
+new file mode 100644
+index 0000000..6102bfd
+--- /dev/null
++++ b/android/docs/05-surum-0.3-ui-a-ve-hiz.md
+@@ -0,0 +1,29 @@
++# VideoFetcher Android 0.3.0: UI A "Kızıl Sahne" ve indirme hızı
++
++Tasarım tuvali: [VideoFetcher Android — Yeni UI Yönleri](https://claude.ai/artifact/4JXB82ZLzdkvA3RQdymbvJ). Bu sürümde A yönü uygulandı: A1 Tara, A2 sol menü, A3 indirme seçimi, A4 yönetim paneli.
++
++## Kullanıcı geri bildirimi (0.2, gerçek cihaz) ve yapılanlar
++
++| Geri bildirim | Neden | 0.3'te |
++|---|---|---|
++| Üstteki bar kullanışsız, ekranda büyük boşluk | Durum çubuğu payı iki kez uygulanıyordu (Scaffold + TopAppBar) | Pay yalnızca kökte bir kez uygulanıyor; araç çubuğu tek satır (menü · adres · sekmeler) |
++| Yönetim kısmı ekranı küçültüyor | Alt gezinme + sekme şeridi + liste aynı ekrandaydı | Sol menü (açılır/kapanır), tarayıcı tam ekran; bulunan videolar alttan kayan panelde |
++| İsimler doğru değil | "Otomatik (DIRECTFILE)", "Alaka %55", "Altyazı (und) (und)" | `core/util/Labels.kt`: "1080p · MP4 · 389,7 MB"; çözünürlüğü bilinmeyenler boyuta göre Yüksek/Orta/Düşük; altyazı "Türkçe" ya da "Altyazı 2" |
++| İndirme seçenekleri bozuk | Seçenekler uzun bir form idi | Oynatıcı düzeni: önizleme üstünde kalite menüsü, zaman çubuğunda kırpma tutamaçları, çipler (altyazı, görüntü, kayıt yeri) |
++| İndirme çok yavaş | `AdaptiveGate` 4 bağlantıyla başlıyor, en fazla 8'e çıkabiliyordu; büyük parçalar 2,5 sn'den uzun sürdüğü için **hiç artmıyordu** | 16 bağlantıyla başlar, her 3 başarılı parçada +2, en fazla 32; 429/503'te yarıya iner. HttpURLConnection havuzu 5 → 32 |
++| Geçişler sert, düğmeler düz | — | Menü, panel ve ekran geçişleri 240–420 ms yumuşak eğriyle; düğmelerde hafif gölge, basınca küçülme |
++
++## Hız beklentisi
++
++Sunucu her bağlantıyı ayrı ayrı sınırlıyorsa (çoğu video CDN'i), toplam hız bağlantı sayısıyla yaklaşık doğru orantılı artar: 0.2 pratikte 4 bağlantıda kalıyordu, 0.3 kısa sürede 16'ya, sunucu kaldırırsa 32'ye çıkar (en iyi durumda ~4–8 kat). Hızın tavanını yine de sunucu ve internet bağlantısı belirler; kullanıcı başına toplam hız sınırı koyan sitelerde fark küçük olur. Bu ortamda gerçek bir CDN'e karşı ölçüm yapılamadı.
++
++## Doğrulama
++
++- `:core`: 63/63 test (yeni: ad etiketleri, bağlantı artışı; paralel testlerdeki eşzamanlı liste hatası `CopyOnWriteArrayList` ile giderildi).
++- `:app`: bu ortamda derlenemedi (Android SDK yok). Sözdizimi hatası yok; Android/Compose API kullanımı elle gözden geçirildi.
++
++## Bilinen sınırlamalar
++
++- Önizleme kutusu videoyu oynatmaz; sayfadaki oynatıcı tarayıcıda çalışır.
++- "Aynı anda" indirme sayısı hâlâ 1; hız iyileştirmesi tek indirmenin bağlantı sayısında.
++- Uygulama her zaman koyu temada açılır.
+diff --git a/android/docs/test-output-core.txt b/android/docs/test-output-core.txt
+index dc72be8..3793d67 100644
+--- a/android/docs/test-output-core.txt
++++ b/android/docs/test-output-core.txt
+@@ -1,61 +1,65 @@
+-PASS DownloadIntegrationTests.directParallelRangeDownloadIsByteExact (476 ms)
+-PASS DownloadIntegrationTests.headRejectedStillDetectsRange (39 ms)
+-PASS DownloadIntegrationTests.analyzeLinkDetectsDisguisedVideoAndWebPage (72 ms)
+-PASS DownloadIntegrationTests.insufficientStorageIsReportedBeforeDownloading (17 ms)
+-PASS DownloadIntegrationTests.hlsWithFakePngHeadersIsCleaned (288 ms)
+-PASS DownloadIntegrationTests.redirectIsFollowed (13 ms)
+-PASS DownloadIntegrationTests.hlsFmp4IsRemuxed (218 ms)
+-PASS DownloadIntegrationTests.hlsByteRangeSingleFile (193 ms)
+-PASS DownloadIntegrationTests.noRangeServerUsesSingleStreamWithProgress (97 ms)
+-PASS DownloadIntegrationTests.directMp4EndToEnd (13 ms)
+-PASS DownloadIntegrationTests.cancellationRemovesPartialFiles (435 ms)
+-PASS DownloadIntegrationTests.flakyConnectionRecoversByRetry (10210 ms)
+-PASS DownloadIntegrationTests.hlsMasterWithSeparateAudioProducesPlayableMp4 (470 ms)
+-PASS DownloadIntegrationTests.dashSingleFileVideoAndAudioAreMuxed (218 ms)
+-PASS DownloadIntegrationTests.serverThatIgnoresRangeFallsBackWithoutCorruption (161 ms)
+-PASS DownloadIntegrationTests.hlsSegmentFailureMidwayRetriesAndCompletes (10294 ms)
+-PASS DownloadIntegrationTests.encryptedHlsIsBlocked (98 ms)
+-PASS DownloadIntegrationTests.notFoundFailsCleanly (11 ms)
+-PASS ParserTests.redactionHidesQueryTokens (4 ms)
++PASS DownloadIntegrationTests.directParallelRangeDownloadIsByteExact (546 ms)
++PASS DownloadIntegrationTests.headRejectedStillDetectsRange (54 ms)
++PASS DownloadIntegrationTests.analyzeLinkDetectsDisguisedVideoAndWebPage (79 ms)
++PASS DownloadIntegrationTests.insufficientStorageIsReportedBeforeDownloading (27 ms)
++PASS DownloadIntegrationTests.hlsWithFakePngHeadersIsCleaned (299 ms)
++PASS DownloadIntegrationTests.redirectIsFollowed (25 ms)
++PASS DownloadIntegrationTests.hlsFmp4IsRemuxed (258 ms)
++PASS DownloadIntegrationTests.hlsByteRangeSingleFile (277 ms)
++PASS DownloadIntegrationTests.noRangeServerUsesSingleStreamWithProgress (153 ms)
++PASS DownloadIntegrationTests.directMp4EndToEnd (26 ms)
++PASS DownloadIntegrationTests.cancellationRemovesPartialFiles (475 ms)
++PASS DownloadIntegrationTests.flakyConnectionRecoversByRetry (5271 ms)
++PASS DownloadIntegrationTests.hlsMasterWithSeparateAudioProducesPlayableMp4 (463 ms)
++PASS DownloadIntegrationTests.dashSingleFileVideoAndAudioAreMuxed (275 ms)
++PASS DownloadIntegrationTests.serverThatIgnoresRangeFallsBackWithoutCorruption (175 ms)
++PASS DownloadIntegrationTests.hlsSegmentFailureMidwayRetriesAndCompletes (5293 ms)
++PASS DownloadIntegrationTests.encryptedHlsIsBlocked (99 ms)
++PASS DownloadIntegrationTests.notFoundFailsCleanly (10 ms)
++PASS ParserTests.redactionHidesQueryTokens (3 ms)
+ PASS ParserTests.tsSyncOffsetSkipsFakeHeader (1 ms)
+-PASS ParserTests.classifierAndInputNormalization (2 ms)
++PASS ParserTests.classifierAndInputNormalization (0 ms)
+ PASS ParserTests.mediaPlaylistSegmentsMapAndDuration (0 ms)
+-PASS ParserTests.relevanceAndLabelsMatchDesktop (1 ms)
++PASS ParserTests.relevanceAndLabelsMatchDesktop (3 ms)
+ PASS ParserTests.byteRangeSegmentsAreParsed (0 ms)
+-PASS ParserTests.dashSeparatesVideoAudioAndDetectsDrm (5 ms)
+-PASS ParserTests.liveWithoutEndlist (0 ms)
+-PASS ParserTests.fileNamesKeepTurkishAndStripInvalid (9 ms)
+-PASS ParserTests.dashSegmentTemplateIsNotSingleFile (2 ms)
++PASS ParserTests.dashSeparatesVideoAudioAndDetectsDrm (6 ms)
++PASS ParserTests.liveWithoutEndlist (1 ms)
++PASS ParserTests.fileNamesKeepTurkishAndStripInvalid (12 ms)
++PASS ParserTests.dashSegmentTemplateIsNotSingleFile (4 ms)
+ [Fatal Error] :1:31: DOCTYPE is disallowed when the feature "http://apache.org/xml/features/disallow-doctype-decl" set to true.
+-PASS ParserTests.dashRejectsDoctypeEntities (5 ms)
+-PASS ParserTests.aesAndSampleAesAreBlocked (0 ms)
++PASS ParserTests.dashRejectsDoctypeEntities (6 ms)
++PASS ParserTests.aesAndSampleAesAreBlocked (1 ms)
+ PASS ParserTests.masterPlaylistSubtitleTrack (1 ms)
+ PASS ParserTests.separateAudioGroupPrefersDefault (0 ms)
+-PASS ParserTests.masterPlaylistVariantsOrderedByBandwidth (1 ms)
+-PASS ParserTests.averageBandwidthDoesNotShadowBandwidth (0 ms)
+-PASS FeatureTests.f5_resumeRestartsWhenFileChangedOnServer (393 ms)
+-PASS FeatureTests.f4_vttParsingOffsetsAndSrt (10 ms)
+-PASS FeatureTests.f6_timelineRepeatExpansion (12 ms)
+-PASS FeatureTests.f4_hlsSubtitleTrackSavedAsSrt (528 ms)
+-PASS FeatureTests.f5_hlsResumeDoesNotRefetchCompletedSegments (375 ms)
++PASS ParserTests.masterPlaylistVariantsOrderedByBandwidth (0 ms)
++PASS ParserTests.averageBandwidthDoesNotShadowBandwidth (1 ms)
++PASS LabelAndSpeedTests.gateRampsUpEvenForSlowLargeChunks (0 ms)
++PASS LabelAndSpeedTests.qualityNamesAreHumanReadable (1 ms)
++PASS LabelAndSpeedTests.subtitleNames (7 ms)
++PASS LabelAndSpeedTests.unknownResolutionsGetDistinctNamesBySize (0 ms)
++PASS FeatureTests.f5_resumeRestartsWhenFileChangedOnServer (364 ms)
++PASS FeatureTests.f4_vttParsingOffsetsAndSrt (7 ms)
++PASS FeatureTests.f6_timelineRepeatExpansion (4 ms)
++PASS FeatureTests.f4_hlsSubtitleTrackSavedAsSrt (521 ms)
++PASS FeatureTests.f5_hlsResumeDoesNotRefetchCompletedSegments (427 ms)
+ PASS FeatureTests.f6_templateFillAndIsoDuration (2 ms)
+-PASS FeatureTests.f10_browserStoreTabsBookmarksHistory (19 ms)
+-PASS FeatureTests.f12_effectUsesProcessorOrFailsClearly (655 ms)
+-PASS FeatureTests.f3_wifiOnlyAndNetworkRequeue (10 ms)
+-PASS FeatureTests.f5_singleStreamResumeUsesOpenEndedRange (123 ms)
+-PASS FeatureTests.f6_segmentedDashSegmentList (385 ms)
+-PASS FeatureTests.f2_audioOnlyFromSeparateGroup (373 ms)
+-PASS FeatureTests.f8_fileNameTemplate (5 ms)
++PASS FeatureTests.f10_browserStoreTabsBookmarksHistory (17 ms)
++PASS FeatureTests.f12_effectUsesProcessorOrFailsClearly (997 ms)
++PASS FeatureTests.f3_wifiOnlyAndNetworkRequeue (12 ms)
++PASS FeatureTests.f5_singleStreamResumeUsesOpenEndedRange (130 ms)
++PASS FeatureTests.f6_segmentedDashSegmentList (352 ms)
++PASS FeatureTests.f2_audioOnlyFromSeparateGroup (380 ms)
++PASS FeatureTests.f8_fileNameTemplate (4 ms)
+ PASS FeatureTests.f7_presetPicksClosestAtOrBelowCap (4 ms)
+-PASS FeatureTests.f1_linkExtractorFindsUrlInSharedText (3 ms)
++PASS FeatureTests.f1_linkExtractorFindsUrlInSharedText (4 ms)
+ PASS FeatureTests.f5_queueOrderingPauseResumeAndPersistence (5 ms)
+-PASS FeatureTests.f2_audioOnlyFromMuxedStreamAndDash (509 ms)
+-PASS FeatureTests.f4_brokenSubtitleDoesNotFailDownload (9 ms)
+-PASS FeatureTests.f6_segmentedDashTimeline (372 ms)
+-PASS FeatureTests.f6_segmentedDashNumber (377 ms)
+-PASS FeatureTests.f9_trimHlsAndDirect (359 ms)
+-PASS FeatureTests.f9_hlsTrimSelectsOnlyOverlappingSegments (2 ms)
+-PASS FeatureTests.f5_parallelResumeSkipsCompletedChunks (707 ms)
++PASS FeatureTests.f2_audioOnlyFromMuxedStreamAndDash (584 ms)
++PASS FeatureTests.f4_brokenSubtitleDoesNotFailDownload (22 ms)
++PASS FeatureTests.f6_segmentedDashTimeline (327 ms)
++PASS FeatureTests.f6_segmentedDashNumber (330 ms)
++PASS FeatureTests.f9_trimHlsAndDirect (391 ms)
++PASS FeatureTests.f9_hlsTrimSelectsOnlyOverlappingSegments (3 ms)
++PASS FeatureTests.f5_parallelResumeSkipsCompletedChunks (705 ms)
+ PASS FeatureTests.f9_clockParsing (3 ms)
+-PASS FeatureTests.settingsAndJsonRoundTrip (4 ms)
+-TOPLAM 59 çalıştı, 0 başarısız, 0 atlandı
++PASS FeatureTests.settingsAndJsonRoundTrip (3 ms)
++TOPLAM 63 çalıştı, 0 başarısız, 0 atlandı
+-- 
+2.43.0
+

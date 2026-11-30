@@ -1,0 +1,64 @@
+From 289d2a63d9c5b8b30d7490404922731de852041d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 23:17:15 +0300
+Subject: [PATCH] app: fix WebView settings shadowing and cross-module smart
+ cast
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01U7M1DnBGSVjByQfwqcJKnF
+---
+ .../github/nursallahh/videofetcher/ui/FindScreen.kt  | 12 +++++++-----
+ .../github/nursallahh/videofetcher/ui/QueueScreen.kt |  7 ++++---
+ 2 files changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/FindScreen.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/FindScreen.kt
+index 647703a..8586d4c 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/FindScreen.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/FindScreen.kt
+@@ -139,11 +139,13 @@ fun FindScreen(ui: UiState, settings: AppSettings, vm: MainViewModel, @Suppress(
+                     factory = { ctx ->
+                         WebView(ctx).apply {
+                             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+-                            settings.javaScriptEnabled = true
+-                            settings.domStorageEnabled = true
+-                            settings.mediaPlaybackRequiresUserGesture = true
+-                            settings.setSupportMultipleWindows(true)
+-                            settings.javaScriptCanOpenWindowsAutomatically = false
++                            // `settings` burada ekranın AppSettings parametresini gösterir; WebView ayarları açıkça this üzerinden.
++                            val web = this.settings
++                            web.javaScriptEnabled = true
++                            web.domStorageEnabled = true
++                            web.mediaPlaybackRequiresUserGesture = true
++                            web.setSupportMultipleWindows(true)
++                            web.javaScriptCanOpenWindowsAutomatically = false
+                             webChromeClient = object : android.webkit.WebChromeClient() {
+                                 override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?) = false
+                             }
+diff --git a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/QueueScreen.kt b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/QueueScreen.kt
+index 328fcb7..27238f2 100644
+--- a/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/QueueScreen.kt
++++ b/android/app/src/main/kotlin/io/github/nursallahh/videofetcher/ui/QueueScreen.kt
+@@ -100,6 +100,7 @@ private fun JobRow(j: JobRecord, index: Int, count: Int, vm: MainViewModel, onOp
+             j.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+             j.savedLocation?.let { Text("Kaydedildi: $it", style = MaterialTheme.typography.bodySmall) }
+             j.warnings.forEach { Text("ⓘ $it", style = MaterialTheme.typography.bodySmall) }
++            val saved = j.savedUri
+             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                 when {
+                     j.state in JobRecord.RUNNING || j.state == JobState.Queued -> {
+@@ -114,9 +115,9 @@ private fun JobRow(j: JobRecord, index: Int, count: Int, vm: MainViewModel, onOp
+                         Button(onClick = { vm.resume(j.id) }) { Text("Yeniden dene") }
+                         TextButton(onClick = { vm.remove(j.id) }) { Text("Kaldır") }
+                     }
+-                    j.state == JobState.Done && j.savedUri != null -> {
+-                        Button(onClick = { onOpen(j.savedUri, j.mimeType) }) { Text("Oynat") }
+-                        OutlinedButton(onClick = { onShare(j.savedUri, j.mimeType) }) { Text("Paylaş") }
++                    j.state == JobState.Done && saved != null -> {
++                        Button(onClick = { onOpen(saved, j.mimeType) }) { Text("Oynat") }
++                        OutlinedButton(onClick = { onShare(saved, j.mimeType) }) { Text("Paylaş") }
+                         TextButton(onClick = { vm.remove(j.id) }) { Text("Kaldır") }
+                     }
+                     else -> TextButton(onClick = { vm.remove(j.id) }) { Text("Kaldır") }
+-- 
+2.43.0
+

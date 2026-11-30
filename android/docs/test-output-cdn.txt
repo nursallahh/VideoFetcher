@@ -1,0 +1,12 @@
+CDN[8-ba?lant?-429] 1.6 sn ? 20.5 MB/s ? fazladan ?ekilen ?1.00 ? ilerleme geri gitmedi=true ? en ?ok 11 ba?lant? ? 100 istek
+CDN[etag-d?nen] devamda yeniden ?ekilen ?0.62
+HLS[hls-h?zl?] 2.8 sn ? 11.6 MB/s ? fazladan ?1.00 ? geri gitmedi=true ? en ?ok 112 ba?lant? ? 128 istek
+HLS[hls-zor] 6.4 sn ? 2.5 MB/s ? fazladan ?1.09 ? geri gitmedi=true ? en ?ok 13 ba?lant? ? 163 istek
+CDN[6-ba?lant?-403] 3.1 sn ? 10.3 MB/s ? fazladan ?ekilen ?1.00 ? ilerleme geri gitmedi=true ? en ?ok 8 ba?lant? ? 97 istek
+CDN[y?kte-200] 0.4 sn ? 88.5 MB/s ? fazladan ?ekilen ?1.00 ? ilerleme geri gitmedi=true ? en ?ok 31 ba?lant? ? 34 istek
+CDN[100+kanal] 4.1 sn ? 38.8 MB/s ? fazladan ?ekilen ?1.00 ? ilerleme geri gitmedi=true ? en ?ok 128 ba?lant? ? 161 istek
+CDN[s?resi-dolan] 13.8 sn'de durdu: Sunucu eri?imi reddetti (HTTP 403). Ba?lant?n?n s?resi dolmu? olabilir; videoyu taray?c?da yeniden a??p tekrar yakalay?n.
+CDN[tak?lmalar] 2.4 sn ? 13.1 MB/s ? fazladan ?ekilen ?1.00 ? ilerleme geri gitmedi=true ? en ?ok 33 ba?lant? ? 36 istek
+CDN[h?z-s?n?rl?] 0.8 sn ? 59.4 MB/s ? fazladan ?ekilen ?1.01 ? ilerleme geri gitmedi=true ? en ?ok 34 ba?lant? ? 65 istek
+CDN[kopmalar] 5.4 sn ? 6.0 MB/s ? fazladan ?ekilen ?1.00 ? ilerleme geri gitmedi=true ? en ?ok 14 ba?lant? ? 111 istek
+TOPLAM 88 ?al??t?, 0 ba?ar?s?z, 0 atland?
