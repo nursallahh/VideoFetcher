@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Masaüstü sürümü http:// akışlarını da indirebiliyordu; aynı davranış için düz metin trafiğe izin verilir.
+     Kimlik bilgisi uygulamada saklanmaz; çerezler yalnızca ilgili sayfadan alınıp aynı isteklere eklenir. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors><certificates src="system" /></trust-anchors>
+    </base-config>
+</network-security-config>

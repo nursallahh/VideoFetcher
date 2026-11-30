@@ -1,0 +1,145 @@
+CDN[8-ba?lant?-429] 1.7 sn ? 18.6 MB/s ? fazladan ?ekilen ?1.00 ? ilerleme geri gitmedi=true ? en ?ok 11 ba?lant? ? 109 istek
+PASS CdnSimTests.connectionLimitWith429DoesNotFailOrRestart (2140 ms)
+CDN[etag-d?nen] devamda yeniden ?ekilen ?0.61
+PASS CdnSimTests.rotatingEtagStillResumes (797 ms)
+HLS[hls-h?zl?] 2.0 sn ? 16.3 MB/s ? fazladan ?1.00 ? geri gitmedi=true ? en ?ok 96 ba?lant? ? 128 istek
+HLS[hls-zor] 5.4 sn ? 3.0 MB/s ? fazladan ?1.02 ? geri gitmedi=true ? en ?ok 13 ba?lant? ? 183 istek
+PASS CdnSimTests.hlsScalesAndSurvivesLimitsCutsAndStalls (7635 ms)
+CDN[6-ba?lant?-403] 3.1 sn ? 10.3 MB/s ? fazladan ?ekilen ?1.00 ? ilerleme geri gitmedi=true ? en ?ok 8 ba?lant? ? 95 istek
+PASS CdnSimTests.connectionLimitWith403IsTreatedAsThrottle (3276 ms)
+HLS[hls-bozuk-kanal] 28.7 sn ? 0.6 MB/s ? fazladan ?1.00 ? geri gitmedi=true ? en ?ok 43 ba?lant? ? 158 istek
+CDN[bozuk-kanal] 4.2 sn ? 7.7 MB/s ? fazladan ?ekilen ?1.00 ? ilerleme geri gitmedi=true ? en ?ok 32 ba?lant? ? 63 istek
+PASS CdnSimTests.oneBadSegmentDoesNotStopOthersAndOrderIsKept (33107 ms)
+CDN[y?kte-200] 0.3 sn ? 93.1 MB/s ? fazladan ?ekilen ?1.00 ? ilerleme geri gitmedi=true ? en ?ok 31 ba?lant? ? 34 istek
+PASS CdnSimTests.rangeIgnoredUnderLoadDoesNotRestartFromZero (475 ms)
+CDN[100+kanal] 4.1 sn ? 38.7 MB/s ? fazladan ?ekilen ?1.00 ? ilerleme geri gitmedi=true ? en ?ok 128 ba?lant? ? 161 istek
+PASS CdnSimTests.manyChannelsOnFastCdn (4985 ms)
+CDN[s?resi-dolan] 16.2 sn'de durdu: Sunucu eri?imi reddetti (HTTP 403). Ba?lant?n?n s?resi dolmu? olabilir; videoyu taray?c?da yeniden a??p tekrar yakalay?n.
+PASS CdnSimTests.expiredLinkFailsClearlyAndKeepsPartial (16556 ms)
+CDN[tak?lmalar] 4.6 sn ? 7.0 MB/s ? fazladan ?ekilen ?1.00 ? ilerleme geri gitmedi=true ? en ?ok 34 ba?lant? ? 39 istek
+PASS CdnSimTests.stalledConnectionsAreCutAndResumed (4702 ms)
+CDN[h?z-s?n?rl?] 1.0 sn ? 47.4 MB/s ? fazladan ?ekilen ?1.00 ? ilerleme geri gitmedi=true ? en ?ok 33 ba?lant? ? 49 istek
+PASS CdnSimTests.perConnectionCapScalesWithChannels (1241 ms)
+yar??: [h?zl? 3098 KB/s, yava? 307 KB/s] ? 4064 ms
+PASS CdnSimTests.sourceRacePicksFastestMirror (4089 ms)
+CDN[kopmalar] 7.0 sn ? 4.6 MB/s ? fazladan ?ekilen ?0.99 ? ilerleme geri gitmedi=true ? en ?ok 14 ba?lant? ? 106 istek
+PASS CdnSimTests.connectionResetsAndCutsRecover (7134 ms)
+PASS DownloadIntegrationTests.directParallelRangeDownloadIsByteExact (306 ms)
+PASS DownloadIntegrationTests.headRejectedStillDetectsRange (49 ms)
+PASS DownloadIntegrationTests.analyzeLinkDetectsDisguisedVideoAndWebPage (89 ms)
+PASS DownloadIntegrationTests.insufficientStorageIsReportedBeforeDownloading (22 ms)
+PASS DownloadIntegrationTests.hlsWithFakePngHeadersIsCleaned (627 ms)
+PASS DownloadIntegrationTests.redirectIsFollowed (15 ms)
+PASS DownloadIntegrationTests.hlsFmp4IsRemuxed (213 ms)
+PASS DownloadIntegrationTests.hlsByteRangeSingleFile (191 ms)
+PASS DownloadIntegrationTests.noRangeServerUsesSingleStreamWithProgress (98 ms)
+PASS DownloadIntegrationTests.directMp4EndToEnd (17 ms)
+PASS DownloadIntegrationTests.cancellationRemovesPartialFiles (437 ms)
+PASS DownloadIntegrationTests.flakyConnectionRecoversByRetry (75941 ms)
+PASS DownloadIntegrationTests.hlsMasterWithSeparateAudioProducesPlayableMp4 (479 ms)
+PASS DownloadIntegrationTests.dashSingleFileVideoAndAudioAreMuxed (288 ms)
+PASS DownloadIntegrationTests.serverThatIgnoresRangeFallsBackWithoutCorruption (431 ms)
+PASS DownloadIntegrationTests.hlsSegmentFailureMidwayRetriesAndCompletes (5253 ms)
+PASS DownloadIntegrationTests.encryptedHlsIsBlocked (98 ms)
+PASS DownloadIntegrationTests.notFoundFailsCleanly (8 ms)
+PASS FeatureTests.f5_resumeRestartsWhenFileChangedOnServer (508 ms)
+PASS FeatureTests.f4_vttParsingOffsetsAndSrt (11 ms)
+PASS FeatureTests.f6_timelineRepeatExpansion (11 ms)
+PASS FeatureTests.f4_hlsSubtitleTrackSavedAsSrt (513 ms)
+PASS FeatureTests.f5_hlsResumeDoesNotRefetchCompletedSegments (427 ms)
+PASS FeatureTests.f6_templateFillAndIsoDuration (3 ms)
+PASS FeatureTests.f10_browserStoreTabsBookmarksHistory (21 ms)
+PASS FeatureTests.f12_effectUsesProcessorOrFailsClearly (914 ms)
+PASS FeatureTests.f3_wifiOnlyAndNetworkRequeue (8 ms)
+PASS FeatureTests.f5_singleStreamResumeUsesOpenEndedRange (121 ms)
+PASS FeatureTests.f6_segmentedDashSegmentList (341 ms)
+PASS FeatureTests.f2_audioOnlyFromSeparateGroup (353 ms)
+PASS FeatureTests.f8_fileNameTemplate (15 ms)
+PASS FeatureTests.f7_presetPicksClosestAtOrBelowCap (4 ms)
+PASS FeatureTests.f1_linkExtractorFindsUrlInSharedText (2 ms)
+PASS FeatureTests.f5_queueOrderingPauseResumeAndPersistence (4 ms)
+PASS FeatureTests.f2_audioOnlyFromMuxedStreamAndDash (515 ms)
+PASS FeatureTests.f4_brokenSubtitleDoesNotFailDownload (15 ms)
+PASS FeatureTests.f6_segmentedDashTimeline (364 ms)
+PASS FeatureTests.f6_segmentedDashNumber (340 ms)
+PASS FeatureTests.f9_trimHlsAndDirect (393 ms)
+PASS FeatureTests.f9_hlsTrimSelectsOnlyOverlappingSegments (2 ms)
+PASS FeatureTests.f5_parallelResumeSkipsCompletedChunks (428 ms)
+PASS FeatureTests.f9_clockParsing (3 ms)
+PASS FeatureTests.settingsAndJsonRoundTrip (6 ms)
+PASS LabelAndSpeedTests.gateRampsUpEvenForSlowLargeChunks (1 ms)
+PASS LabelAndSpeedTests.qualityNamesAreHumanReadable (1 ms)
+PASS LabelAndSpeedTests.subtitleNames (11 ms)
+PASS LabelAndSpeedTests.unknownResolutionsGetDistinctNamesBySize (1 ms)
+PASS NamerTests.siteNameIsDroppedAndEpisodeFound (6 ms)
+PASS NamerTests.movieWithYear (3 ms)
+PASS NamerTests.parseOwnDisplay (0 ms)
+PASS NamerTests.slugUsedWhenTitlesAreGeneric (1 ms)
+PASS NamerTests.turkishSeasonEpisodeTitle (1 ms)
+PASS ParserTests.redactionHidesQueryTokens (4 ms)
+PASS ParserTests.tsSyncOffsetSkipsFakeHeader (0 ms)
+PASS ParserTests.classifierAndInputNormalization (0 ms)
+PASS ParserTests.mediaPlaylistSegmentsMapAndDuration (1 ms)
+PASS ParserTests.relevanceAndLabelsMatchDesktop (0 ms)
+PASS ParserTests.byteRangeSegmentsAreParsed (2 ms)
+PASS ParserTests.dashSeparatesVideoAudioAndDetectsDrm (4 ms)
+PASS ParserTests.liveWithoutEndlist (0 ms)
+PASS ParserTests.fileNamesKeepTurkishAndStripInvalid (6 ms)
+PASS ParserTests.dashSegmentTemplateIsNotSingleFile (4 ms)
+[Fatal Error] :1:31: DOCTYPE is disallowed when the feature "http://apache.org/xml/features/disallow-doctype-decl" set to true.
+PASS ParserTests.dashRejectsDoctypeEntities (6 ms)
+PASS ParserTests.aesAndSampleAesAreBlocked (1 ms)
+PASS ParserTests.masterPlaylistSubtitleTrack (0 ms)
+PASS ParserTests.separateAudioGroupPrefersDefault (1 ms)
+PASS ParserTests.masterPlaylistVariantsOrderedByBandwidth (0 ms)
+PASS ParserTests.averageBandwidthDoesNotShadowBandwidth (0 ms)
+PASS SubtitleV05Tests.dashTextAdaptationSetBecomesSubtitle (9 ms)
+PASS SubtitleV05Tests.titleParsing (3 ms)
+PASS SubtitleV05Tests.embeddedSubtitleUsedWhenPageHasNone (446 ms)
+PASS SubtitleV05Tests.zippedSubtitleIsUnpacked (10 ms)
+PASS SubtitleV05Tests.turkishWindows1254IsDecoded (3 ms)
+PASS SubtitleV06Tests.languageNormalizationAndDetection (12 ms)
+PASS SubtitleV06Tests.pageGeneratedSubtitleAsDataUrl (10 ms)
+Pipeline notlar?: [T?rk?e altyaz?: sitenin altyaz?s? ? videoya eklendi (oynat?c?dan a??l?p kapat?labilir) + yan?na .srt., Ayr?nt?: tek ba?lant? (sunucu par?al? indirmeye izin vermiyor) ? 0 sn ? ort. 79.6 MB/s ? 0 istek ? altyaz? ekleme 0 sn]
+PASS SubtitleV06Tests.pipelinePicksTurkishFromUndTracksAndEmbeds (286 ms)
+PASS SubtitleV06Tests.embedsInPlaceWithoutCopy (791 ms)
+PASS SubtitleV06Tests.eightUndTracksCollapse (2 ms)
+PASS SubtitleV06Tests.siteTrackChosenByContentNotLabel (229 ms)
+PASS SubtitleV06Tests.movieHashMatchesReference (4 ms)
+MP4[moov-end] stream|index=0|codec_name=h264|codec_type=video|tag:language=und
+stream|index=1|codec_name=aac|codec_type=audio|tag:language=und
+stream|index=2|codec_name=mov_text|codec_type=subtitle|tag:language=tur
+
+MP4[moov-front] stream|index=0|codec_name=h264|codec_type=video|tag:language=und
+stream|index=1|codec_name=aac|codec_type=audio|tag:language=und
+stream|index=2|codec_name=mov_text|codec_type=subtitle|tag:language=tur
+
+PASS SubtitleV06Tests.embedsIntoMp4WithMoovAtEndAndAtFront (813 ms)
+PASS V04FeatureTests.episodesFoundFromLinksAndGuessed (5 ms)
+PASS V04FeatureTests.queueRunsUpToMaxConcurrentAndRespectsSchedule (3 ms)
+PASS V04FeatureTests.rateLimiterCapsThroughput (9219 ms)
+PASS V04FeatureTests.settingsRoundTripNewFields (3 ms)
+PASS V04FeatureTests.burnSubtitlesPassesCuesToProcessor (854 ms)
+PASS V07Tests.subtitleOffsetAndVtt (4 ms)
+PASS V07Tests.namesFromHdfilmcehennemiStyleTitles (3 ms)
+HLS-resim: [h264,video] 12.0 sn ? Ayr?nt?: HLS ? 0 sn ? ort. 545 KB/s ? en ?ok 6 ba?lant? ? 6 par?a ? 6 istek ? sahte resim ba?l??? 6 ? birle?tirme 0 sn, MP4 0 sn
+PASS V07Tests.disguisedHlsBecomesMp4WithVideo (247 ms)
+PASS V07Tests.fakeImageHeadersAreStripped (4 ms)
+eksik: ts MP4'e d?n??t?r?lemedi (MP4'e eksik d?n??t? (00:10 / 00:12)); dosya .ts olarak kaydedildi. VLC gibi oynat?c?larla a??labilir.
+PASS V07Tests.truncatedMp4IsNotSavedFullTsKept (182 ms)
+dizin: [h264,video] 12.0 ? Ayr?nt?: HLS ? 0 sn ? ort. 605 KB/s ? en ?ok 4 ba?lant? ? 6 par?a ? 6 istek ? sahte resim ba?l??? 6 ? birle?tirme 0 sn, MP4 0 sn
+PASS V07Tests.copylessIndexMergeGivesSameVideo (216 ms)
+atlama: Points(introStartMs=124500, introEndMs=214000, creditsStartMs=2409000)
+PASS SyncTests.skipPointsFromSubtitles (1 ms)
+h?zl?: +3,3 sn pencereler=[45000] [(540000, 3300), (1350000, 3300), (2160000, 3300)]
+h?zl? kayan: h?z ?1,0427, ?0,3 sn pencereler=[45000]
+PASS SyncTests.fastPathUses45SecondWindows (28643 ms)
+kayan: h?z ?1,0427, +0,6 sn [(844500, 600), (2815300, 700), (4786000, 600)]
+PASS SyncTests.framerateDriftIsFound (18046 ms)
+sabit: ?2,4 sn g?ven 6.1 [(360000, -2500), (1200000, -2400), (2040000, -2400)]
+PASS SyncTests.constantOffsetIsFound (7265 ms)
+ilgisiz: null g?ven null
+PASS SyncTests.alreadySyncedChangesNothingAndNoiseGivesNull (12760 ms)
+5,5 GB ? 2.74 GB @ 3139 kbps
+PASS SyncTests.shrinkNeverGrowsTheFile (18 ms)
+TOPLAM 110 ?al??t?, 0 ba?ar?s?z, 0 atland?
