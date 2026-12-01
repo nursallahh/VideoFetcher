@@ -173,4 +173,36 @@ final class DownloadTests: XCTestCase {
         XCTAssertEqual(bytesOf(Fixtures.root.appendingPathComponent("media/sample.mp4")), bytesOf(res.file))
         XCTAssertEqual("video/mp4", res.mimeType)
     }
+
+    /// Kapı: binlerce bekleyen yoklamadan uyandırılır, sınır aşılmaz, iptal edilen bekleyen yer tutmaz.
+    func testGateQueuesWaitersWithoutExceedingLimit() async throws {
+        let gate = AdaptiveGate(3, min: 1, max: 3)
+        let peak = AtomicInt(), cur = AtomicInt(), done = AtomicInt()
+        try await withThrowingTaskGroup(of: Void.self) { g in
+            for _ in 0..<2000 {
+                g.addTask {
+                    try await gate.acquire()
+                    let c = cur.increment(); peak.max(c)
+                    await Task.yield()
+                    cur.decrement(); done.increment()
+                    gate.release()
+                }
+            }
+            try await g.waitForAll()
+        }
+        XCTAssertEqual(2000, done.value)
+        XCTAssertLessThanOrEqual(peak.value, 3)
+        XCTAssertEqual(0, gate.activeCount.value)
+
+        let one = AdaptiveGate(1, min: 1, max: 1)
+        try await one.acquire()
+        let waiter = Task { try await one.acquire() }
+        try await sleepMs(50)
+        waiter.cancel()
+        do { try await waiter.value; XCTFail("iptal bekleniyordu") } catch is CancellationError {}
+        one.release()
+        try await one.acquire()   // iptal edilen bekleyen yeri kapmamış olmalı
+        XCTAssertEqual(1, one.activeCount.value)
+        one.release()
+    }
 }
