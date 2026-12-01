@@ -195,6 +195,8 @@ final class FeatureTests: XCTestCase {
         try requireFfmpeg()
         let a = try await streams(server.url("hls/master.m3u8")).first { $0.audioOnly }!
         XCTAssertTrue(a.url.hasSuffix("/hls/a/index.m3u8"))
+        // Çözümleyici boyut için birkaç parçayı yoklar (HEAD); sayaç indirme öncesinde sıfırlanır.
+        server.pathHits.withLock { $0.removeAll() }
         let res = try await pipeline().run(a, work.appendingPathComponent("job"), { _ in })
         XCTAssertEqual("m4a", res.ext); XCTAssertEqual("audio/mp4", res.mimeType)
         let pr = try Ffmpeg.probe(res.file)

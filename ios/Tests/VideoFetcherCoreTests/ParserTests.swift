@@ -181,4 +181,24 @@ final class ParserTests: XCTestCase {
         XCTAssertEqual("tr", AudioLanguage.guess(hls: nil, hints: ["Dublaj ve Altyazılı seçenekleri", "https://player.test/embed/123?dil=tr-dublaj"]))
         XCTAssertEqual("en", AudioLanguage.guess(hls: "eng", hints: ["dublaj"]))
     }
+
+    func testHlsSizeIsMeasuredFromSegmentsNotPeakBandwidth() async throws {
+        // 10 parça × 4 sn, her parça 500 KB → ≈ 5 MB; BANDWIDTH=8 Mbps (tepe) 40 MB derdi.
+        let segs = (0..<10).map { HlsSegment(index: $0, url: "https://cdn.test/s\($0).ts", durationSeconds: 4) }
+        let http = FakeSizes(500_000)
+        let sz = await CandidateResolver.measureSize(http, segs, [:])
+        XCTAssertEqual(5_000_000, sz)
+        let ranged = (0..<3).map { HlsSegment(index: $0, url: "x", durationSeconds: 4, byteRange: Int64($0 * 100)...Int64($0 * 100 + 99)) }
+        let sz2 = await CandidateResolver.measureSize(http, ranged, [:])
+        XCTAssertEqual(300, sz2)
+    }
+}
+
+/// HEAD'e sabit Content-Length dönen sahte istemci.
+final class FakeSizes: HttpFetcher {
+    let size: Int64
+    init(_ s: Int64) { size = s }
+    func open(_ url: String, headers: [String: String], method: String, range: ClosedRange<Int64>?) async throws -> HttpResponse {
+        HttpResponse(code: 200, headers: ["Content-Length": "\(size)"], body: nil, finalUrl: url)
+    }
 }
