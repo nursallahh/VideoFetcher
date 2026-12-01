@@ -128,7 +128,7 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
         if input.isEmpty { return }
         error = nil; protectedSystem = nil
         guard let url = MediaClassifier.normalizeUserInput(input) ?? LinkExtractor.firstUrl(input) else {
-            openInBrowser("https://duckduckgo.com/?q=" + urlEncode(input)); return
+            openInBrowser("https://search.brave.com/search?q=" + urlEncode(input)); return
         }
         address = url
         resetResults()
