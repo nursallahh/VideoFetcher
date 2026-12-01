@@ -87,7 +87,7 @@ final class FeatureTests: XCTestCase {
 
     func testF5HlsResumeDoesNotRefetchCompletedSegments() async throws {
         try requireFfmpeg()
-        server.mode = .Slow; server.slowDelayMs = 30
+        server.mode = .Slow; server.slowDelayMs = 150   // hızlı makinede ilk çalıştırma iptalden önce bitmesin
         let job = work.appendingPathComponent("job")
         let opts = DownloadOptions(resumable: true)
         let log = ProgressLog(); let l = log.listener
@@ -102,9 +102,7 @@ final class FeatureTests: XCTestCase {
         try await eventually(30_000) { log.all.contains { doneSegments($0.message) >= 2 } }
         t.cancel(); _ = try? await t.value
         XCTAssertTrue(FileIO.exists(job), "iş klasörü korunmalı")
-        let listing = (FileManager.default.enumerator(atPath: job.path)?.allObjects as? [String] ?? []).sorted()
-        print("HLS-DEVAM iş klasörü: \(listing)")
-        print("HLS-DEVAM son iletiler: \(log.all.suffix(4).map { $0.message })")
+        XCTAssertFalse(log.all.contains { $0.message == "Birleştirildi" }, "ilk çalıştırma iptalden önce bitti; test anlamsız")
         func tsHits() -> Int { server.pathHits.get.filter { $0.key.hasSuffix(".ts") }.values.reduce(0, +) }
         let hitsBefore = tsHits()
         server.mode = .Range
