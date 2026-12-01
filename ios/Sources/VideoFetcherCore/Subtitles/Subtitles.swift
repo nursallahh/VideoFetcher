@@ -18,7 +18,10 @@ public enum Subtitles {
         let (h, m, sec) = parts.count == 3 ? (parts[0], parts[1], parts[2]) : ("0", parts[0], parts.count > 1 ? parts[1] : "0")
         let secParts = sec.components(separatedBy: ".")
         let ms = secParts.count > 1 ? (Int64(secParts[1].padEnd(3, "0").take(3)) ?? 0) : 0
-        return (Int64(h) ?? 0) * 3_600_000 + (Int64(m) ?? 0) * 60_000 + (Int64(secParts[0]) ?? 0) * 1000 + ms
+        let hh: Int64 = Int64(h) ?? 0
+        let mm: Int64 = Int64(m) ?? 0
+        let ss: Int64 = Int64(secParts[0]) ?? 0
+        return hh * 3_600_000 + mm * 60_000 + ss * 1000 + ms
     }
 
     /// Birleştirilmiş WebVTT parçalarında (HLS) her başlığın X-TIMESTAMP-MAP ofseti yalnız o parçaya uygulanır; tekrarlar atılır.

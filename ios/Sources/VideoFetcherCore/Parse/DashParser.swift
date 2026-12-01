@@ -183,6 +183,10 @@ public enum DashParser {
     /// "PT1H2M3.5S", "P1DT2H" → saniye.
     public static func parseIsoDuration(_ s: String?) -> Double? {
         guard let s, !s.isBlank, let m = isoRe.find(s.trimmed) else { return nil }
-        return (Double(m[1]) ?? 0) * 86400 + (Double(m[2]) ?? 0) * 3600 + (Double(m[3]) ?? 0) * 60 + (Double(m[4]) ?? 0)
+        let d: Double = Double(m[1]) ?? 0
+        let h: Double = Double(m[2]) ?? 0
+        let mi: Double = Double(m[3]) ?? 0
+        let sec: Double = Double(m[4]) ?? 0
+        return d * 86400 + h * 3600 + mi * 60 + sec
     }
 }

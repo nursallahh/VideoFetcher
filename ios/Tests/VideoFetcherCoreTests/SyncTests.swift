@@ -109,8 +109,9 @@ final class SyncTests: XCTestCase {
     }
 
     func testSkipPointsFromSubtitles() {
-        let c = (0..<40).map { Subtitles.Cue(5_000 + Int64($0) * 3_000, 6_500 + Int64($0) * 3_000, "a") } +
-            (0..<200).map { Subtitles.Cue(215_000 + Int64($0) * 11_000, 217_000 + Int64($0) * 11_000, "b") }
+        var c: [Subtitles.Cue] = []
+        for i in 0..<40 { let k = Int64(i) * 3_000; c.append(Subtitles.Cue(5_000 + k, 6_500 + k, "a")) }
+        for i in 0..<200 { let k = Int64(i) * 11_000; c.append(Subtitles.Cue(215_000 + k, 217_000 + k, "b")) }
         let p = SkipPoints.find(c, 43 * 60_000)
         XCTAssertEqual(123_500, Double(p.introStartMs!), accuracy: 2_000); XCTAssertEqual(214_000, Double(p.introEndMs!), accuracy: 2_000)
         XCTAssertTrue((2_400_000...2_420_000).contains(p.creditsStartMs!))

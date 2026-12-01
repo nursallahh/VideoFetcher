@@ -253,8 +253,10 @@ public final class OnlineSubtitles: @unchecked Sendable {
         let ordered = byHash + webFirst(all.filter { !(idOf($0).map { hashIds.contains($0) } ?? false) })
         let out: [SubtitleTrack] = ordered.compactMap { m in
             guard let url = jStr(m["url"]) else { return nil }
-            let file = jStr(m["subtitleFileName"])?.removingSuffix(".srt").nilIfBlank ?? jStr(m["movieReleaseName"])?.nilIfBlank
-                ?? (q.title + (q.episode.map { " S" + pad2(q.season ?? 1) + "E" + pad2($0) } ?? ""))
+            var fallback: String = q.title
+            if let ep = q.episode { fallback += " S" + pad2(q.season ?? 1) + "E" + pad2(ep) }
+            let named: String? = jStr(m["subtitleFileName"])?.removingSuffix(".srt").nilIfBlank ?? jStr(m["movieReleaseName"])?.nilIfBlank
+            let file: String = named ?? fallback
             let tag = (idOf(m).map { hashIds.contains($0) } ?? false) ? " ✓ birebir" : ""
             return SubtitleTrack(language: lang, name: "OpenSubtitles\(tag) · \(file.take(70))", url: url, format: "online")
         }
