@@ -16,7 +16,7 @@ concurrency:
 jobs:
   # Çekirdek paket: macOS'ta (ffmpeg ile medya testleri dahil) swift test.
   core-macos:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -37,8 +37,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: compnerd/gha-setup-swift@main
         with:
-          branch: swift-6.0.3-release
-          tag: 6.0.3-RELEASE
+          swift-version: swift-6.3.3-release
+          swift-build: 6.3.3-RELEASE
       - name: swift test
         working-directory: ios
         shell: pwsh
@@ -51,7 +51,7 @@ jobs:
 
   # iOS uygulaması: XcodeGen ile proje üretilir, imzasız derlenir, Sideloadly/AltStore için .ipa paketlenir.
   app:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
