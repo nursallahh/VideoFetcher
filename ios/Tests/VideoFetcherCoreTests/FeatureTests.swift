@@ -102,6 +102,9 @@ final class FeatureTests: XCTestCase {
         try await eventually(30_000) { log.all.contains { doneSegments($0.message) >= 2 } }
         t.cancel(); _ = try? await t.value
         XCTAssertTrue(FileIO.exists(job), "iş klasörü korunmalı")
+        let listing = (FileManager.default.enumerator(atPath: job.path)?.allObjects as? [String] ?? []).sorted()
+        print("HLS-DEVAM iş klasörü: \(listing)")
+        print("HLS-DEVAM son iletiler: \(log.all.suffix(4).map { $0.message })")
         func tsHits() -> Int { server.pathHits.get.filter { $0.key.hasSuffix(".ts") }.values.reduce(0, +) }
         let hitsBefore = tsHits()
         server.mode = .Range
