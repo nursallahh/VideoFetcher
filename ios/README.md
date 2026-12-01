@@ -30,7 +30,7 @@ PowerShell (yönetici):
 
 ```powershell
 winget install --id Microsoft.VisualStudio.2022.Community --exact --force --custom "--add Microsoft.VisualStudio.Component.Windows11SDK.22621 --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
-winget install --id Swift.Toolchain -e   # 6.3.x
+winget install --id Swift.Toolchain -e   # CI'da 6.3.3 kullanılıyor
 ```
 
 Yeni bir terminal açıp `swift --version` ile kontrol et.
@@ -38,12 +38,14 @@ Yeni bir terminal açıp `swift --version` ile kontrol et.
 ### 2. Core testlerini çalıştır
 
 ```powershell
-cd videofetcher\ios
+cd VideoFetcher\ios
 swift build
-swift test
+swift test -c release -Xswiftc -enable-testing
 ```
 
-FFmpeg kurulu değilse (`winget install Gyan.FFmpeg`) medya testlerinin birkaçı **atlanır** (skip), hata vermez.
+`-c release` şart değil ama ses eşitleme/giriş algılama testleri hata ayıklama derlemesinde çok yavaş (dakikalar) çalışır.
+FFmpeg kurulu değilse (`winget install Gyan.FFmpeg`) medya testlerinin bir kısmı **atlanır** (skip), hata vermez.
+CI'da 130 testin tamamı hem Windows'ta hem macOS'ta geçiyor.
 
 ### 3. IPA'yı GitHub Actions ile üret
 
