@@ -89,6 +89,26 @@ public final class AdaptiveGate: @unchecked Sendable {
         for c in ready { c.resume() }
     }
 
+    // Verim gözlemi: bağlantı eklemek toplam hızı artırmıyorsa (dar hat, yavaş telefon) eklemeyi bırak ve en iyi
+    // verimin görüldüğü sayıya dön. Fazla bağlantı dar hatta her isteği yavaşlatır, takılma kesmeleri başlar.
+    private var bestBps: Double = 0
+    private var limitAtBest = 0
+    private var flat = 0
+
+    public func observeThroughput(_ bps: Double) {
+        lock.lock(); defer { lock.unlock() }
+        guard bps > 0 else { return }
+        if bps > bestBps * 1.10 { bestBps = bps; limitAtBest = limit; flat = 0; return }
+        if limit >= Swift.max(limitAtBest + 8, limitAtBest * 3 / 2) && bps < bestBps * 1.05 {
+            flat += 1
+            if flat >= 3 {
+                limit = Swift.max(minLimit, Swift.max(limitAtBest, limitAtBest + (limit - limitAtBest) / 3))
+                slowStart = false
+                flat = 0
+            }
+        } else { flat = 0 }
+    }
+
     public func recentlyThrottled(_ ms: Int64) -> Bool {
         lock.lock(); defer { lock.unlock() }
         return lastCutNs != 0 && DispatchTime.now().uptimeNanoseconds - lastCutNs < UInt64(ms) * 1_000_000

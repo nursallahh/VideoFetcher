@@ -11,6 +11,8 @@ final class NetworkMonitor: ObservableObject, @unchecked Sendable {
     static let shared = NetworkMonitor()
     @Published private(set) var connected = true
     @Published private(set) var unmetered = true
+    /// "Wi-Fi", "hücresel", "kablolu", "kısıtlı" (Düşük Veri Kipi) vb.
+    private(set) var kind = "?"
     private let monitor = NWPathMonitor()
     var onChange: (() -> Void)?
     private init() {
@@ -18,10 +20,32 @@ final class NetworkMonitor: ObservableObject, @unchecked Sendable {
             DispatchQueue.main.async {
                 self?.connected = p.status == .satisfied
                 self?.unmetered = p.status == .satisfied && !p.isExpensive && !p.isConstrained
+                var k = p.usesInterfaceType(.wifi) ? "Wi-Fi" : p.usesInterfaceType(.cellular) ? "hücresel" : p.usesInterfaceType(.wiredEthernet) ? "kablolu" : "diğer"
+                if p.isConstrained { k += " (Düşük Veri Kipi)" }
+                if p.isExpensive && !p.usesInterfaceType(.cellular) { k += " (ölçülü)" }
+                self?.kind = k
                 self?.onChange?()
             }
         }
         monitor.start(queue: DispatchQueue(label: "vf.net"))
+    }
+}
+
+/// Tanı için cihaz durumu.
+struct DeviceInfo {
+    let model: String, os: String, lowPower: Bool, thermal: ProcessInfo.ThermalState
+    var hot: Bool { thermal == .serious || thermal == .critical }
+    var describe: String {
+        let t: String
+        switch thermal { case .nominal: t = "normal"; case .fair: t = "ılık"; case .serious: t = "sıcak"; case .critical: t = "çok sıcak"; @unknown default: t = "?" }
+        return "\(model) · iOS \(os) · Düşük Güç \(lowPower ? "açık" : "kapalı") · ısı \(t)"
+    }
+    static func current() -> DeviceInfo {
+        var u = utsname(); uname(&u)
+        let model = withUnsafeBytes(of: &u.machine) { b in String(decoding: b.prefix { $0 != 0 }, as: UTF8.self) }
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        return DeviceInfo(model: model, os: "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion)",
+                          lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, thermal: ProcessInfo.processInfo.thermalState)
     }
 }
 
@@ -67,12 +91,17 @@ final class NetworkMonitor: ObservableObject, @unchecked Sendable {
     private var lastPublish: Int64 = 0
     private var lastPersist: Int64 = 0
     private let pipeline: DownloadPipeline
+    private let rangeDl: RangeDownloader
+    private let hlsDl: HlsSegmentDownloader
 
     private init() {
         let base = URLSessionFetcher()
         http = ThrottledFetcher(base, Self.limiter)
         // Hız önceliklidir: Android'deki üst sınırlar (doğrudan dosya 128, HLS 96 bağlantı) aynen kullanılır.
-        pipeline = DownloadPipeline(http: http, remuxer: IOSRemuxer(), processor: IOSVideoProcessor(), embedded: IOSEmbeddedSubtitles(), speech: IOSSpeechProbe())
+        rangeDl = RangeDownloader(http)
+        hlsDl = HlsSegmentDownloader(http)
+        pipeline = DownloadPipeline(http: http, remuxer: IOSRemuxer(), range: rangeDl, hls: hlsDl, processor: IOSVideoProcessor(),
+                                    embedded: IOSEmbeddedSubtitles(), speech: IOSSpeechProbe())
         queue = StateFile.read("queue.json").map { DownloadQueue.decode($0) } ?? DownloadQueue()
         queue.restoreAfterRestart()
         cleanupOrphans()
@@ -230,6 +259,12 @@ final class NetworkMonitor: ObservableObject, @unchecked Sendable {
         do {
             let st = JobStats()
             stats[id] = st
+            // Düşük güç kipi, ısınma ya da ölçülü/kısıtlı ağda az bağlantıyla başlanır (sonra verim artarsa çoğalır).
+            let dev = DeviceInfo.current()
+            let gentle = dev.lowPower || dev.hot || !NetworkMonitor.shared.unmetered
+            hlsDl.defaultInitialChannels = gentle ? 12 : 48
+            rangeDl.defaultInitialChannels = gentle ? 8 : 32
+            st.note("Cihaz: \(dev.describe) · ağ: \(NetworkMonitor.shared.kind) · başlangıç \(gentle ? "az" : "çok") bağlantı")
             let result = try await pipeline.run(job.candidate, workDir, { [weak self] p in
                 guard let speed = gate.shouldEmit(p) else { return }
                 Task { @MainActor in

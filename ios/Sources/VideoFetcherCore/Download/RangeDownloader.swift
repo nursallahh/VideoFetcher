@@ -15,7 +15,10 @@ public struct ProbeResult: Sendable {
 final class Inflight {
     let abort: () -> Void
     let lastByte: AtomicInt64
+    /// Yanıt başlığı/ilk bayt geldi mi: gelmeden önceki bekleme daha uzun tutulur (yavaş ağda istek sırada bekler).
+    let opened = AtomicBool()
     init(abort: @escaping () -> Void) { self.abort = abort; lastByte = AtomicInt64(nowMs()) }
+    func touch() { lastByte.set(nowMs()); opened.set(true) }
     convenience init(_ r: HttpResponse) { self.init(abort: { r.abort() }) }
 }
 
@@ -41,10 +44,15 @@ final class InflightSet: @unchecked Sendable {
                        deadAfterResets: Int = 2, onQuiet: @escaping (Int64) -> Void) -> Task<Void, Never> {
         Task { [weak self] in
             var last = bytes.value, lastAt = nowMs(), lastNotice: Int64 = 0, quietSince = nowMs(), resets = 0
+            var rateAt = nowMs(), rateBytes = bytes.value
             while !Task.isCancelled {
                 try? await sleepMs(1_000)
                 guard let self else { return }
                 let now = nowMs(), b = bytes.value
+                if now - rateAt >= 2_000 {
+                    gate.observeThroughput(Double(b - rateBytes) * 1000 / Double(now - rateAt))
+                    rateAt = now; rateBytes = b
+                }
                 if b != last { last = b; lastAt = now; quietSince = now; resets = 0; continue }
                 let quiet = now - lastAt
                 if now - quietSince >= noticeMs && now - lastNotice >= 3_000 { lastNotice = now; onQuiet((now - quietSince) / 1000) }
@@ -66,13 +74,17 @@ final class InflightSet: @unchecked Sendable {
         }
     }
 
-    func watchdog(stallMs: Int64, stats: JobStats?) -> Task<Void, Never> {
-        Task { [weak self] in
+    /// Takılan bağlantıları keser. Veri akmaya başlamış bağlantı `stallMs`, henüz ilk baytı gelmemiş istek
+    /// `headerMs` (varsayılan stallMs × 3, en az 20 sn) sessiz kalınca kesilir: yavaş ağda/eski telefonda sıradaki
+    /// istekleri erkenden kesip yeniden denemek hızı KB/sn'ye düşürüyordu.
+    func watchdog(stallMs: Int64, stats: JobStats?, headerMs: Int64? = nil) -> Task<Void, Never> {
+        let hdr = headerMs ?? max(stallMs * 3, min(20_000, stallMs * 10))
+        return Task { [weak self] in
             while !Task.isCancelled {
                 try? await sleepMs(min(1_000, stallMs / 2))
                 guard let self else { return }
                 let now = nowMs()
-                for f in self.all() where now - f.lastByte.value > stallMs {
+                for f in self.all() where now - f.lastByte.value > (f.opened.value ? stallMs : hdr) {
                     f.lastByte.set(now); stats?.stalls.increment(); f.abort()
                 }
             }
@@ -86,6 +98,8 @@ final class InflightSet: @unchecked Sendable {
 /// - `resume=true`: `.part` + `.part.state` korunur; sonraki çağrıda tamamlanmış parçalar atlanır.
 public final class RangeDownloader: @unchecked Sendable {
     public static let BUFFER = 128 * 1024
+    /// Başlangıç bağlantı sayısı (uygulama cihaz/ağ durumuna göre değiştirir).
+    public var defaultInitialChannels = 32
     public static let MAX_ATTEMPTS = 10
     public static let STATE_SAVE_MS: Int64 = 1_000
     public static let RETRY_ROUNDS = 3
@@ -141,7 +155,8 @@ public final class RangeDownloader: @unchecked Sendable {
 
     @discardableResult
     public func download(_ url: String, _ headers: [String: String], _ destination: URL, _ listener: ProgressListener?,
-                         initialChannels: Int = 32, resume: Bool = false) async throws -> URL {
+                         initialChannels: Int? = nil, resume: Bool = false) async throws -> URL {
+        let initialChannels = initialChannels ?? defaultInitialChannels
         let probe = try await probe(url, headers)
         let dir = destination.deletingLastPathComponent()
         FileIO.mkdirs(dir)
@@ -417,7 +432,7 @@ public final class RangeDownloader: @unchecked Sendable {
                 catch is CancellationError where !Task.isCancelled { throw DownloadError(.Timeout, "Sunucu yanıt başlığını göndermedi.") }
                 defer { r.close() }
                 handle.set { r.abort() }
-                watch.lastByte.set(nowMs())
+                watch.touch()
                 opened = true
                 if r.code == 206 { deniedAtMin = 0 }
                 if [401, 403, 404, 410].contains(r.code) && urls.fallback() {

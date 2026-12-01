@@ -14,6 +14,8 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
     let stallMs: Int64
 
     let maxChannels: Int
+    /// Başlangıç bağlantı sayısı (uygulama cihaz/ağ durumuna göre değiştirir).
+    public var defaultInitialChannels = 48
     /// Hiç veri gelmeyen süre: bu kadar sonra bağlantılar yenilenir; üç kez üst üste olursa indirme 408 ile durur.
     let quietResetMs: Int64
 
@@ -25,7 +27,8 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
     static func fileOf(_ dir: URL, _ seg: HlsSegment) -> URL { dir.appendingPathComponent("seg_" + padN(Int64(seg.index), 5) + ".seg") }
 
     public func download(_ segments: [HlsSegment], _ headers: [String: String], _ workDir: URL, _ listener: ProgressListener?,
-                         initialChannels: Int = 48) async throws -> [URL] {
+                         initialChannels: Int? = nil) async throws -> [URL] {
+        let initialChannels = initialChannels ?? defaultInitialChannels
         if segments.isEmpty { throw DownloadError(.Unsupported, "HLS segment listesi boş.") }
         FileIO.mkdirs(workDir)
         let gate = AdaptiveGate(min(initialChannels, maxChannels), min: 4, max: maxChannels)
@@ -128,7 +131,7 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
                 let watch = Inflight(abort: { handle.abort() })
                 key = inflight.add(watch)
                 let r = try await http.download(seg.url, headers: headers, range: seg.byteRange, to: part, abort: handle) { n in
-                    watch.lastByte.set(nowMs())
+                    watch.touch()
                     onBytes(n)
                 }
                 opened = true
