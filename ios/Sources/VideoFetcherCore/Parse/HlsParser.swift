@@ -86,10 +86,16 @@ public enum HlsParser {
                 if aa != ba { return aa }
                 return a.offset < b.offset
             }.map { $0.element }
+        var groupLang: [String: String] = [:]
+        var renditions: [String: [AudioRendition]] = [:]
         for line in audioLines {
-            if let g = groupIdRe.find(line), let u = uriRe.find(line), !audioGroups.contains(where: { $0.0 == g[1] }) {
-                audioGroups.append((g[1], Urls.resolve(baseUrl, u[1])))
-            }
+            guard let g = groupIdRe.find(line) else { continue }
+            let lang = languageRe.find(line)?[1]
+            let name = nameRe.find(line)?[1] ?? (lang ?? "Ses")
+            let url = uriRe.find(line).map { Urls.resolve(baseUrl, $0[1]) }
+            if groupLang[g[1]] == nil, let lang { groupLang[g[1]] = lang }
+            renditions[g[1], default: []].append(AudioRendition(language: lang.map { SubtitleLang.normalize($0) } ?? "und", name: name, url: url))
+            if let url, !audioGroups.contains(where: { $0.0 == g[1] }) { audioGroups.append((g[1], url)) }
         }
         let subs: [HlsSubtitleTrack] = lines.filter { $0.startsWithIC("#EXT-X-MEDIA:") && $0.containsIC("TYPE=SUBTITLES") }.compactMap { line in
             guard let u = uriRe.find(line) else { return nil }
@@ -107,10 +113,18 @@ public enum HlsParser {
                 let audioAttr = audioGroupRe.find(info)?[1]
                 let sepAudio = audioAttr.flatMap { a in audioGroups.first { $0.0 == a }?.1 } ?? audioGroups.first?.1
                 let (v, a) = splitCodecs(codecsRe.find(info)?[1] ?? "avc1,mp4a")
-                variants.append(MediaCandidate(
+                var vc = MediaCandidate(
                     id: Ids.short(), url: Urls.resolve(baseUrl, streamLine), title: pageTitle, protocol: .Hls,
                     videoCodec: v, audioCodec: a, resolution: resolutionRe.find(info)?[1] ?? "Auto",
-                    bandwidthBps: bandwidthRe.find(info).flatMap { Int64($0[1]) }, headers: headers, separateAudioUrl: sepAudio))
+                    bandwidthBps: bandwidthRe.find(info).flatMap { Int64($0[1]) }, headers: headers, separateAudioUrl: sepAudio)
+                let group = audioAttr ?? audioGroups.first?.0
+                if let g = group {
+                    vc.audioLanguage = groupLang[g].map { SubtitleLang.normalize($0) }
+                    if let chosen = sepAudio, let r = renditions[g]?.first(where: { $0.url == chosen }) { vc.audioLanguage = r.language }
+                    let langs = Set((renditions[g] ?? []).map { $0.language })
+                    if langs.count > 1 { vc.audioRenditions = renditions[g] }
+                }
+                variants.append(vc)
             }
         }
         // Kararlı sıralama: eşit bant genişliğinde listedeki sıra korunur.

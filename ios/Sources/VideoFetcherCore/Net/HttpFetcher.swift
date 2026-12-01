@@ -175,30 +175,54 @@ public func httpError(_ code: Int, _ url: String) -> DownloadError {
 public final class URLSessionFetcher: NSObject, HttpFetcher, FileFetching, URLSessionDataDelegate, URLSessionDownloadDelegate, @unchecked Sendable {
     public static let defaultUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
 
-    private var session: URLSession!
+    /// Oturum havuzu. HTTP/2'de bir oturum aynı sunucuya TEK TCP bağlantısı açar ve bütün istekleri onun içinde
+    /// çoğullar: 64 "bağlantı" aslında tek akış olur ve kayıplı Wi-Fi'da tek TCP akışı ~50 Mbit/sn'de tıkanır.
+    /// İstekler oturumlara sırayla dağıtılır; her oturum kendi TCP bağlantısını açar (HTTP/1.1'de fark etmez).
+    private var sessions: [URLSession] = []
+    private let rr = AtomicInt()
     private let userAgent: String
     private let lock = NSLock()
-    private var streams: [Int: StreamState] = [:]
-    private var downloads: [Int: DownloadState] = [:]
+    private var streams: [ObjectIdentifier: StreamState] = [:]
+    private var downloads: [ObjectIdentifier: DownloadState] = [:]
+    private var taskStats: [ObjectIdentifier: JobStats] = [:]
     private let connectTimeout: TimeInterval
+    public static let defaultSessions = 16
 
-    public init(userAgent: String = URLSessionFetcher.defaultUA, connectTimeout: TimeInterval = 15, readTimeout: TimeInterval = 30, maxPerHost: Int = 128) {
+    public init(userAgent: String = URLSessionFetcher.defaultUA, connectTimeout: TimeInterval = 15, readTimeout: TimeInterval = 30, maxPerHost: Int = 128,
+                sessions: Int = URLSessionFetcher.defaultSessions) {
         self.userAgent = userAgent
         self.connectTimeout = connectTimeout
         super.init()
-        let cfg = URLSessionConfiguration.default
-        cfg.httpMaximumConnectionsPerHost = maxPerHost
-        cfg.timeoutIntervalForRequest = readTimeout
-        cfg.timeoutIntervalForResource = 7 * 24 * 3600
-        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-        cfg.urlCache = nil
-        cfg.httpCookieStorage = nil
-        cfg.httpShouldSetCookies = false
-        let q = OperationQueue(); q.maxConcurrentOperationCount = 4
-        session = URLSession(configuration: cfg, delegate: self, delegateQueue: q)
+        for _ in 0..<max(1, sessions) {
+            let cfg = URLSessionConfiguration.default
+            cfg.httpMaximumConnectionsPerHost = maxPerHost
+            cfg.timeoutIntervalForRequest = readTimeout
+            cfg.timeoutIntervalForResource = 7 * 24 * 3600
+            cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+            cfg.urlCache = nil
+            cfg.httpCookieStorage = nil
+            cfg.httpShouldSetCookies = false
+            let q = OperationQueue(); q.maxConcurrentOperationCount = 1
+            self.sessions.append(URLSession(configuration: cfg, delegate: self, delegateQueue: q))
+        }
     }
 
-    deinit { session.invalidateAndCancel() }
+    deinit { for s in sessions { s.invalidateAndCancel() } }
+
+    private func nextSession() -> URLSession { sessions[(rr.increment() & Int.max) % sessions.count] }
+
+    private func track(_ task: URLSessionTask) {
+        if let st = JobStats.current { lock.lock(); taskStats[ObjectIdentifier(task)] = st; lock.unlock() }
+    }
+
+    #if !canImport(FoundationNetworking)
+    /// Hangi protokolle (h2, h3, http/1.1) indirildiği: Ayrıntılar'da gösterilir.
+    public func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        lock.lock(); let st = taskStats.removeValue(forKey: ObjectIdentifier(task)); lock.unlock()
+        guard let st, let p = metrics.transactionMetrics.last?.networkProtocolName, !p.isBlank else { return }
+        st.protocols.withLock { $0[p, default: 0] += 1 }
+    }
+    #endif
 
     private func request(_ url: String, _ headers: [String: String], _ method: String, _ range: ClosedRange<Int64>?) throws -> URLRequest {
         guard let u = URL(string: url), let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
@@ -221,9 +245,10 @@ public final class URLSessionFetcher: NSObject, HttpFetcher, FileFetching, URLSe
     public func fetchFile(_ url: String, headers: [String: String], range: ClosedRange<Int64>?, to dest: URL,
                           abort: AbortHandle, progress: @escaping (Int64) -> Void) async throws -> FetchedFile {
         let req = try request(url, headers, "GET", range)
-        let task = session.downloadTask(with: req)
+        let task = nextSession().downloadTask(with: req)
+        track(task)
         let st = DownloadState(dest: dest, originalUrl: url, progress: progress)
-        lock.lock(); downloads[task.taskIdentifier] = st; lock.unlock()
+        lock.lock(); downloads[ObjectIdentifier(task)] = st; lock.unlock()
         abort.set { task.cancel() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<FetchedFile, Error>) in
@@ -258,7 +283,7 @@ public final class URLSessionFetcher: NSObject, HttpFetcher, FileFetching, URLSe
 
     private func download(_ task: URLSessionTask) -> DownloadState? {
         lock.lock(); defer { lock.unlock() }
-        return downloads[task.taskIdentifier]
+        return downloads[ObjectIdentifier(task)]
     }
 
     /// İndirme görevinin sonucu; `didComplete` ile devam ettirilir.
@@ -300,9 +325,10 @@ public final class URLSessionFetcher: NSObject, HttpFetcher, FileFetching, URLSe
 
     public func open(_ url: String, headers: [String: String], method: String, range: ClosedRange<Int64>?) async throws -> HttpResponse {
         let req = try request(url, headers, method, range)
-        let task = session.dataTask(with: req)
+        let task = nextSession().dataTask(with: req)
+        track(task)
         let st = StreamState(task: task)
-        lock.lock(); streams[task.taskIdentifier] = st; lock.unlock()
+        lock.lock(); streams[ObjectIdentifier(task)] = st; lock.unlock()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<HttpResponse, Error>) in
                 st.setResponseContinuation(cont, originalUrl: url)
@@ -315,7 +341,7 @@ public final class URLSessionFetcher: NSObject, HttpFetcher, FileFetching, URLSe
 
     private func state(_ task: URLSessionTask) -> StreamState? {
         lock.lock(); defer { lock.unlock() }
-        return streams[task.taskIdentifier]
+        return streams[ObjectIdentifier(task)]
     }
 
     public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
@@ -330,8 +356,8 @@ public final class URLSessionFetcher: NSObject, HttpFetcher, FileFetching, URLSe
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         lock.lock()
-        let st = streams.removeValue(forKey: task.taskIdentifier)
-        let dl = downloads.removeValue(forKey: task.taskIdentifier)
+        let st = streams.removeValue(forKey: ObjectIdentifier(task))
+        let dl = downloads.removeValue(forKey: ObjectIdentifier(task))
         lock.unlock()
         st?.didComplete(error)
         dl?.complete(error)

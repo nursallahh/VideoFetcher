@@ -159,4 +159,26 @@ final class ParserTests: XCTestCase {
         let r = Urls.redact("https://cdn.example.com/v/master.m3u8?token=SECRET&sig=abc")
         XCTAssertFalse(r.contains("SECRET")); XCTAssertTrue(r.hasPrefix("https://cdn.example.com/"))
     }
+
+    func testAudioLanguageFromHlsAndHints() throws {
+        let master = """
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Türkçe",LANGUAGE="tur",DEFAULT=YES,AUTOSELECT=YES,URI="tr/a.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",URI="en/a.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080,AUDIO="aud"
+        v1080.m3u8
+        """
+        let p = try HlsParser.parse(master, baseUrl: "https://cdn.test/x/master.m3u8", pageTitle: "Film", headers: [:])
+        XCTAssertEqual("tr", p.variants.first?.audioLanguage)
+        XCTAssertEqual(["tr", "en"], p.variants.first?.audioRenditions?.map { $0.language })
+        XCTAssertEqual("https://cdn.test/x/tr/a.m3u8", p.variants.first?.separateAudioUrl)
+
+        XCTAssertEqual("tr", AudioLanguage.guess(hls: nil, hints: ["https://site.test/dizi/the-office-1-sezon-2-bolum-turkce-dublaj"]))
+        XCTAssertEqual("orig", AudioLanguage.guess(hls: nil, hints: ["https://site.test/film/inception-turkce-altyazili-izle"]))
+        XCTAssertEqual("orig", AudioLanguage.guess(hls: "und", hints: [nil, "Inception Türkçe Altyazılı Full HD İzle"]))
+        XCTAssertNil(AudioLanguage.guess(hls: nil, hints: ["https://site.test/film/inception-izle", "Inception İzle"]))
+        // Hem dublaj hem altyazı geçiyorsa (sayfada iki seçenek) karar bir sonraki ipucuna kalır.
+        XCTAssertEqual("tr", AudioLanguage.guess(hls: nil, hints: ["Dublaj ve Altyazılı seçenekleri", "https://player.test/embed/123?dil=tr-dublaj"]))
+        XCTAssertEqual("en", AudioLanguage.guess(hls: "eng", hints: ["dublaj"]))
+    }
 }

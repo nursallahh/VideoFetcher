@@ -117,9 +117,34 @@ struct OptionsScreen: View {
 
     private var rows: some View {
         VStack(spacing: 0) {
+            audioRow
             NavigationLink(value: OptionsRoute.subtitle) { DisclosureRow(label: "Altyazı", value: subtitleSummary) }.buttonStyle(.plain)
             NavigationLink(value: OptionsRoute.effect) { DisclosureRow(label: "Görüntü", value: Self.effectName(app.draft.effect)) }.buttonStyle(.plain)
             NavigationLink(value: OptionsRoute.trim) { DisclosureRow(label: "Aralık", value: trimSummary) }.buttonStyle(.plain)
+        }
+    }
+
+    /// Ses dili: akışta birden çok dil varsa seçilir, yoksa bulunan dil gösterilir.
+    @ViewBuilder private var audioRow: some View {
+        if let c = app.draftCandidate, let rs = c.audioRenditions, rs.count > 1 {
+            HStack(spacing: 12) {
+                Text("Ses").foregroundStyle(VF.ink2)
+                Spacer()
+                Picker("Ses", selection: Binding(get: { app.draft.audioUrl ?? c.separateAudioUrl ?? "" }, set: { app.draft.audioUrl = $0.isEmpty ? nil : $0 })) {
+                    ForEach(rs.filter { $0.url != nil }, id: \.url) { r in Text("\(AudioLanguage.label(r.language)) · \(r.name)").tag(r.url ?? "") }
+                }
+                .pickerStyle(.menu).tint(VF.ink)
+            }
+            .font(VF.body(15)).frame(minHeight: 52)
+            .overlay(alignment: .top) { Rectangle().fill(VF.hairline).frame(height: 1) }
+        } else {
+            HStack(spacing: 12) {
+                Text("Ses").foregroundStyle(VF.ink2)
+                Spacer()
+                Text(AudioLanguage.label(app.draftCandidate?.audioLanguage)).foregroundStyle(app.draftCandidate?.audioLanguage == nil ? VF.ink3 : VF.ink)
+            }
+            .font(VF.body(15)).frame(minHeight: 52)
+            .overlay(alignment: .top) { Rectangle().fill(VF.hairline).frame(height: 1) }
         }
     }
 

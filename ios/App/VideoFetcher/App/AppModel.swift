@@ -20,6 +20,8 @@ struct OptionsDraft: Equatable {
     var burnSubtitles = false
     var name = ""
     var error: String? = nil
+    /// Birden çok ses dili olan HLS'de seçilen ses izinin adresi.
+    var audioUrl: String? = nil
 }
 
 struct ClipFind: Equatable { var url: String; var candidate: MediaCandidate? = nil; var label: String? = nil }
@@ -141,7 +143,7 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
                 guard gen == generation else { return }
                 switch r {
                 case .streams(let list, let w):
-                    for c in list { book.add(c) }
+                    for c in list { book.add(tagAudio(c)) }
                     warnings = w; publishBook()
                     browserVisible = false
                     if let pick = QualityPreset.pick(all, currentPreset()) { selectedIds = [pick.id] }
@@ -179,6 +181,14 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
 
     private func publishBook() { primary = book.primary; other = book.other }
 
+    /// Ses dilini etiketler: akıştaki dil yoksa kaynak/çerçeve adresi ve sayfa başlığındaki "dublaj / altyazılı" ipuçları.
+    private func tagAudio(_ c: MediaCandidate) -> MediaCandidate {
+        var c = c
+        let hints: [String?] = [c.url, c.masterUrl, c.headers["Referer"] ?? c.headers["referer"], address, pageTitle, c.title]
+        c.audioLanguage = AudioLanguage.guess(hls: c.audioLanguage, hints: hints)
+        return c
+    }
+
     private func currentPreset() -> QualityPreset {
         let s = settings.value
         return NetworkMonitor.shared.unmetered ? s.preset : s.mobilePreset
@@ -214,7 +224,7 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
                 var changed = false
                 let subs = book.primary.first?.subtitles ?? []
                 for c in list {
-                    if book.add(c.with { $0.subtitles = ($0.subtitles + subs).distinctBy { $0.url } }) {
+                    if book.add(tagAudio(c).with { $0.subtitles = ($0.subtitles + subs).distinctBy { $0.url } }) {
                         changed = true; seqCounter += 1; captureSeq[c.id] = seqCounter
                     }
                 }
@@ -276,6 +286,7 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
             trim = t
         }
         if !draft.name.isBlank { c.title = draft.name }
+        if let au = draft.audioUrl, let r = c.audioRenditions?.first(where: { $0.url == au }) { c.separateAudioUrl = au; c.audioLanguage = r.language }
         let sub = draft.subtitleUrl.flatMap { u in (subtitles + onlineSubs).first { $0.url == u } }
         let s = settings.value
         let o = DownloadOptions(trim: trim, effect: draft.effect, subtitle: sub, resumable: true, burnSubtitles: draft.burnSubtitles && (sub != nil || draft.subtitleLang != nil),

@@ -45,6 +45,10 @@ public struct MediaCandidate: Codable, Hashable, Sendable, KtCopy {
     public var subtitles: [SubtitleTrack] = []
     public var dashVideoRepId: String? = nil
     public var dashAudioRepId: String? = nil
+    /// Ses dili ("tr", "en", … ya da sitede "altyazılı" denen orijinal ses için "orig"); bilinmiyorsa nil.
+    public var audioLanguage: String? = nil
+    /// HLS'de seçilebilen ses izleri (aynı grupta birden çok dil varsa).
+    public var audioRenditions: [AudioRendition]? = nil
 
     public init(id: String, url: String, title: String, protocol: StreamProtocol, videoCodec: String = "", audioCodec: String = "",
                 resolution: String = "", bandwidthBps: Int64? = nil, headers: [String: String] = [:], durationSeconds: Double = 0,
@@ -57,6 +61,44 @@ public struct MediaCandidate: Codable, Hashable, Sendable, KtCopy {
         self.prefetchedManifest = prefetchedManifest; self.masterUrl = masterUrl; self.sizeBytes = sizeBytes
         self.unsupportedReason = unsupportedReason; self.audioOnly = audioOnly; self.subtitles = subtitles
         self.dashVideoRepId = dashVideoRepId; self.dashAudioRepId = dashAudioRepId
+    }
+}
+
+public struct AudioRendition: Codable, Hashable, Sendable {
+    public var language: String
+    public var name: String
+    public var url: String?
+    public init(language: String, name: String, url: String?) { self.language = language; self.name = name; self.url = url }
+}
+
+/// Yakalanan kaynağın ses dili: önce akıştaki dil etiketi, sonra adres ve sayfa başlığındaki "dublaj / altyazılı" sözcükleri.
+public enum AudioLanguage {
+    static let dubRe = Rx(#"(?i)(t[üu]rk[çc]e[\s_-]*dubl|\btr[\s_-]*dubl|dublaj|dubbed|\bdub\b|tr-?dub)"#)
+    static let subRe = Rx(#"(?i)(altyaz[ıi]l[ıi]|t[üu]rk[çc]e[\s_-]*altyaz|\baltyazi\b|orijinal|original[\s_-]*audio|\bsubbed\b|\bsub\b|tr-?sub)"#)
+
+    /// `hls`: akıştaki LANGUAGE değeri; `hints`: kaynak adresi, çerçeve adresi, sayfa adresi ve başlığı (önce gelen önceliklidir).
+    public static func guess(hls: String?, hints: [String?]) -> String? {
+        if let h = hls.map({ SubtitleLang.normalize($0) }), !h.isBlank, h != "und" { return h }
+        for raw in hints {
+            guard let t = raw?.removingPercentEncoding ?? raw, !t.isBlank else { continue }
+            let dub = dubRe.contains(t), sub = subRe.contains(t)
+            if dub && !sub { return "tr" }
+            if sub && !dub { return "orig" }
+        }
+        return nil
+    }
+
+    public static func label(_ code: String?) -> String {
+        switch code {
+        case nil: return "Ses dili ?"
+        case "tr": return "Türkçe ses"
+        case "orig": return "Orijinal ses"
+        case "en": return "İngilizce ses"
+        default: return "\(SubtitleLang.langName(code!)) ses"
+        }
+    }
+    public static func short(_ code: String?) -> String {
+        switch code { case nil: return "?"; case "orig": return "ORİJ"; default: return code!.uppercased() }
     }
 }
 

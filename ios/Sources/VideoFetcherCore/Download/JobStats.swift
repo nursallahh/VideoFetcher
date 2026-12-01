@@ -22,6 +22,8 @@ public final class JobStats: @unchecked Sendable {
 
     /// Son olaylar (hata kodları, takılmalar, bağlantı yenilemeleri): "Ayrıntılar" ekranında gösterilir.
     public let events = Locked<[String]>([])
+    /// Protokol sayıları (h2, h3, http/1.1).
+    public let protocols = Locked<[String: Int]>([:])
     private let t0 = nowMs()
 
     public init() {}
@@ -50,6 +52,8 @@ public final class JobStats: @unchecked Sendable {
         if peakConnections.value > 0 { s += " · en çok \(peakConnections.value) bağlantı" }
         if segments.value > 0 { s += " · \(segments.value) parça" }
         s += " · \(requests.value) istek"
+        let pr = protocols.get
+        if !pr.isEmpty { s += " · " + pr.sorted { $0.value > $1.value }.map { "\($0.key) ×\($0.value)" }.joined(separator: ", ") }
         var issues: [String] = []
         if denied.value > 0 { issues.append("ret(403) \(denied.value)") }
         if throttled.value > 0 { issues.append("yavaşla(429/503) \(throttled.value)") }

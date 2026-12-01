@@ -134,6 +134,7 @@ struct CaptureCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Circle().fill(VF.red).frame(width: 5, height: 5)
+                    AudioChip(code: c.audioLanguage)
                     Text([quality, c.sizeBytes.map { Format.bytes($0) }, c.durationSeconds > 0 ? Clock.format(c.durationSeconds) : nil].compactMap { $0 }.joined(separator: " · "))
                         .font(VF.mono(10)).foregroundStyle(VF.ink2).lineLimit(1)
                 }
@@ -219,9 +220,10 @@ struct ResultsSheet: View {
                     Section("Diğer (kısa ya da reklam olabilir)") { ForEach(app.other) { c in CandidateRow(c: c, quality: names[c.id] ?? Labels.quality(c)) } }
                 }
                 if !app.episodes.isEmpty {
-                    Section("Bölümler") {
-                        Button { app.downloadEpisodes(app.episodes); dismiss() } label: { Label("Tüm bölümleri indir (\(app.episodes.count))", systemImage: "square.stack.3d.down.right") }
-                        ForEach(app.episodes, id: \.url) { e in Button(e.title) { app.downloadEpisodes([e]); dismiss() }.foregroundStyle(VF.ink) }
+                    Section {
+                        EpisodeGrid(dismiss: { dismiss() })
+                    } header: { Text("Bölümler (\(app.episodes.count))") } footer: {
+                        Text("Bir bölüme dokunun: sayfasını açın ya da indirin. Toplu indirmede her bölümün sayfası arka planda açılıp video yakalanır.")
                     }
                 }
                 if !app.subtitles.isEmpty {
@@ -255,6 +257,7 @@ struct CandidateRow: View {
                 HStack(spacing: 6) {
                     Text(quality).font(VF.display(20)).foregroundStyle(VF.ink)
                     Text(Labels.format(c)).font(VF.mono(10)).foregroundStyle(VF.ink2).padding(.horizontal, 6).padding(.vertical, 2).background(VF.raised, in: Capsule())
+                    AudioChip(code: c.audioLanguage)
                     if let sp = app.sourceSpeeds[c.id] { Text("\(Format.bytes(sp))/sn").font(VF.mono(10)).foregroundStyle(VF.amber) }
                 }
                 Text([Format.duration(c.durationSeconds), c.sizeBytes.map { "≈ " + Format.bytes($0) }, Urls.hostOf(c.url)].compactMap { $0 }.filter { !$0.isBlank }.joined(separator: " · "))
@@ -372,5 +375,62 @@ struct BookmarksSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Kapat") { dismiss() } } }
         }
         .preferredColorScheme(.dark)
+    }
+}
+
+/// Ses dili etiketi: TR (dublaj), ORİJ (altyazılı / orijinal ses), EN…, bilinmiyorsa "?".
+struct AudioChip: View {
+    let code: String?
+    var body: some View {
+        Text(AudioLanguage.short(code)).font(VF.mono(9)).foregroundStyle(code == nil ? VF.ink3 : VF.bg)
+            .padding(.horizontal, 4).padding(.vertical, 1)
+            .background(code == nil ? VF.raised : (code == "tr" ? VF.amber : VF.ink2), in: RoundedRectangle(cornerRadius: 3))
+            .accessibilityLabel(AudioLanguage.label(code))
+    }
+}
+
+/// Bölüm ızgarası: numara kareleri, şu anki bölüm kırmızı çerçeveli, sıradaki/inmiş olan amber nokta.
+struct EpisodeGrid: View {
+    @EnvironmentObject var app: AppModel
+    @ObservedObject var coordinator = DownloadCoordinator.shared
+    let dismiss: () -> Void
+    var current: Int? { Episodes.numberOf(app.address) }
+    var queued: Set<String> { Set(coordinator.jobs.compactMap { $0.pageUrl }) }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Button { app.downloadEpisodes(app.episodes); dismiss() } label: { Text("Tümünü indir").frame(maxWidth: .infinity) }
+                    .buttonStyle(SecondaryButtonStyle(height: 40))
+                if let c = current, app.episodes.contains(where: { $0.number > c }) {
+                    Button { app.downloadEpisodes(app.episodes.filter { $0.number > c }); dismiss() } label: { Text("Sonrakileri indir").frame(maxWidth: .infinity) }
+                        .buttonStyle(SecondaryButtonStyle(height: 40))
+                }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 6) {
+                ForEach(app.episodes, id: \.url) { e in
+                    Menu {
+                        Text(Self.cleanTitle(e))
+                        Button { app.openInBrowser(e.url); dismiss() } label: { Label("Sayfasını aç", systemImage: "globe") }
+                        Button { app.downloadEpisodes([e]); dismiss() } label: { Label("İndir", systemImage: "arrow.down.to.line") }
+                    } label: {
+                        Text("\(e.number)").font(VF.display(20)).foregroundStyle(VF.ink)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(VF.raised, in: RoundedRectangle(cornerRadius: 4))
+                            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(e.number == current ? VF.red : .clear, lineWidth: 1.5))
+                            .overlay(alignment: .topTrailing) { if queued.contains(e.url) { Circle().fill(VF.amber).frame(width: 6, height: 6).padding(4) } }
+                    }
+                    .accessibilityLabel(Self.cleanTitle(e))
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .listRowBackground(VF.surface)
+    }
+
+    /// Bağlantı metni çoğu zaman "İzle", tarih ya da kapak yazısıdır: yalnızca anlamlıysa numaranın yanına eklenir.
+    static func cleanTitle(_ e: Episodes.Episode) -> String {
+        let t = e.title.trimmed
+        let junk = t.isBlank || t.count < 3 || Rx(#"(?i)^(izle|watch|play|oynat|yeni|new|\d+|bölüm \d+|\d+\.? ?bölüm)$"#).contains(t)
+        return junk ? "\(e.number). Bölüm" : "\(e.number). Bölüm · \(t.take(50))"
     }
 }
