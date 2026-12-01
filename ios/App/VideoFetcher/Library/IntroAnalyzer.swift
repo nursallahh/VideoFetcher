@@ -50,7 +50,21 @@ actor IntroAnalyzer {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    static let trustedSources: Set<String> = ["Elle", "SkipDB", "AniSkip", "IntroDB"]
+    static let trustedSources: Set<String> = ["Elle", "Ses parmak izi", "SkipDB", "AniSkip", "IntroDB"]
+    /// Dosyanın kendisinden gelen (elle ya da ses ölçümü): veritabanı bunların üzerine yazmaz.
+    static let measuredSources: Set<String> = ["Elle", "Ses parmak izi"]
+
+    /// Veritabanı kaydının bu dosyaya uyup uymadığı: giriş ilk %35'te, 5 sn–3 dk; jenerik son %30'da ve süreden önce.
+    static func sane(_ i: SkipInfo, _ durMs: Int64) -> SkipInfo? {
+        var o = i
+        if let a = o.introStartMs, let b = o.introEndMs {
+            let len = b - a
+            if !(len >= 5_000 && len <= 180_000 && b <= durMs * 35 / 100 && a >= 0) { o.introStartMs = nil; o.introEndMs = nil }
+        }
+        if let c = o.creditsStartMs, !(c >= durMs * 70 / 100 && c < durMs - 5_000) { o.creditsStartMs = nil; o.creditsEndMs = nil }
+        if let r = o.recapEndMs, r > durMs / 4 { o.recapStartMs = nil; o.recapEndMs = nil }
+        return o.hasIntro || o.hasCredits ? o : nil
+    }
 
     /// Topluluk veritabanlarından (AniSkip, SkipDB, IntroDB) giriş/jenerik: oynatıcı açılırken çağrılır, sonuç kaydedilir.
     /// Elle işaretlenmiş ya da daha önce veritabanından gelmiş bilgi varsa ağa çıkılmaz (`force` hariç).
@@ -61,8 +75,12 @@ actor IntroAnalyzer {
         let old = entryFor(file, display)
         if !force, let e = old, Self.trustedSources.contains(e.info.source), e.info.hasIntro || e.info.hasCredits { return e.info }
         let dur = await AudioDecode.durationMs(file)
-        guard dur > 60_000, var info = await SkipSources(http).find(name.title, name.season, ep, dur) else { return nil }
-        if !info.hasCredits, let c = old?.info.creditsStartMs { info.creditsStartMs = c; info.creditsEndMs = old?.info.creditsEndMs }
+        guard dur > 60_000, let raw = await SkipSources(http).find(name.title, name.season, ep, dur), let db = Self.sane(raw, dur) else { return nil }
+        // Ölçülmüş giriş/jenerik korunur; veritabanı yalnızca eksiği tamamlar.
+        var info = old.map { Self.measuredSources.contains($0.info.source) ? $0.info : SkipInfo(source: db.source) } ?? SkipInfo(source: db.source)
+        if !info.hasIntro && db.hasIntro { info.introStartMs = db.introStartMs; info.introEndMs = db.introEndMs }
+        if !info.hasCredits, let c = db.creditsStartMs { info.creditsStartMs = c; info.creditsEndMs = db.creditsEndMs }
+        if info.recapEndMs == nil { info.recapStartMs = db.recapStartMs; info.recapEndMs = db.recapEndMs }
         save(Entry(key: old?.key ?? Self.keyOf(display), path: Paths.relative(file), series: MediaNamer.fold(name.title), season: name.season, episode: ep, info: info))
         await writeChapters(file, info)
         return info
@@ -134,8 +152,10 @@ actor IntroAnalyzer {
         let myFp = dir.appendingPathComponent(FileNames.sanitize(key) + ".fp")
         if prints.intro != nil || prints.credits != nil { try? prints.save(myFp) }
 
-        var info = online ?? SkipInfo(source: "Ses parmak izi")
-        if online == nil || !(online!.hasIntro) || !(online!.hasCredits) {
+        // Öncelik: bu dosyanın sesinden ölçülen (bölümler arası parmak izi) > veritabanı. Veritabanı kaydı başka bir
+        // kesimden (özetli, reklamlı, farklı süre) olabilir; yalnızca ölçülemeyen kısmı tamamlar ve akla yatkınsa kullanılır.
+        var info = SkipInfo(source: "Ses parmak izi")
+        do {
             let others = FileIO.listFiles(dir).filter { $0.pathExtension == "fp" && $0 != myFp }
                 .sorted { Self.mtime($0) > Self.mtime($1) }
                 .prefix(4)
@@ -159,6 +179,11 @@ actor IntroAnalyzer {
                 if let o = otherEntry { save(o); await writeChapters(Paths.library.appendingPathComponent(o.path), o.info) }
                 if info.hasIntro && info.hasCredits { break }
             }
+        }
+        if let o = online.flatMap({ Self.sane($0, dur) }) {
+            if !info.hasIntro && o.hasIntro { info.introStartMs = o.introStartMs; info.introEndMs = o.introEndMs; info.source = o.source }
+            if !info.hasCredits, let c = o.creditsStartMs { info.creditsStartMs = c; info.creditsEndMs = o.creditsEndMs; if !info.hasIntro { info.source = o.source } }
+            if info.recapEndMs == nil { info.recapStartMs = o.recapStartMs; info.recapEndMs = o.recapEndMs }
         }
         save(Entry(key: key, path: Paths.relative(file), series: series, season: name.season, episode: ep, info: info))
         if !info.hasIntro && !info.hasCredits { return nil }

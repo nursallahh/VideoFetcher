@@ -14,6 +14,12 @@ public final class AdaptiveGate: @unchecked Sendable {
     public let activeCount = AtomicInt()
     public let waiting = AtomicInt()
 
+    /// Sırada bekleyenler (FIFO). Eskiden her bekleyen 20 ms'de bir uyanıp yoklardı: 1000+ parçalı bir bölümde saniyede
+    /// on binlerce boş uyanma telefonda işlemciyi yiyip indirmeyi yavaşlatıyordu. Artık yer açılınca sıradaki uyandırılır.
+    private var waiters: [(id: UInt64, cont: CheckedContinuation<Void, Error>)] = []
+    private var nextId: UInt64 = 0
+    private var cancelledIds = Set<UInt64>()
+
     public init(_ initial: Int, min: Int = 4, max: Int = 32) {
         minLimit = min; maxLimit = max
         limit = initial.clamped(min, max)
@@ -22,27 +28,65 @@ public final class AdaptiveGate: @unchecked Sendable {
     public var currentLimit: Int { lock.lock(); defer { lock.unlock() }; return limit }
 
     public func acquire() async throws {
+        try Task.checkCancellation()
+        lock.lock()
+        if active < limit && waiters.isEmpty { active += 1; activeCount.increment(); lock.unlock(); return }
+        nextId &+= 1
+        let id = nextId
+        lock.unlock()
         waiting.increment()
         defer { waiting.decrement() }
-        while true {
-            try Task.checkCancellation()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                lock.lock()
+                if cancelledIds.remove(id) != nil { lock.unlock(); c.resume(throwing: CancellationError()); return }
+                if active < limit && waiters.isEmpty { active += 1; activeCount.increment(); lock.unlock(); c.resume(); return }
+                waiters.append((id, c))
+                lock.unlock()
+            }
+        } onCancel: {
             lock.lock()
-            if active < limit { active += 1; activeCount.increment(); lock.unlock(); return }
-            lock.unlock()
-            try await sleepMs(20)
+            if let i = waiters.firstIndex(where: { $0.id == id }) {
+                let w = waiters.remove(at: i)
+                lock.unlock()
+                w.cont.resume(throwing: CancellationError())
+            } else {
+                cancelledIds.insert(id)
+                lock.unlock()
+            }
         }
     }
 
     public func release() {
-        lock.lock(); if active > 0 { active -= 1; activeCount.decrement() }; lock.unlock()
+        lock.lock()
+        if active > 0 { active -= 1; activeCount.decrement() }
+        let ready = takeReady()
+        lock.unlock()
+        for c in ready { c.resume() }
+    }
+
+    /// Kilit altında: boş yer kadar bekleyeni sıradan alır.
+    private func takeReady() -> [CheckedContinuation<Void, Error>] {
+        var out: [CheckedContinuation<Void, Error>] = []
+        while active < limit, !waiters.isEmpty {
+            let w = waiters.removeFirst()
+            active += 1; activeCount.increment()
+            out.append(w.cont)
+        }
+        return out
     }
 
     public func reportSuccess(_ elapsedMs: Int64) {
-        lock.lock(); defer { lock.unlock() }
-        if elapsedMs > 30_000 { successStreak = 0; return }
-        if slowStart { limit = min(maxLimit, limit + 4); return }
-        successStreak += 1
-        if successStreak >= 2 && limit < maxLimit { limit = min(maxLimit, limit + Swift.max(2, maxLimit / 16)); successStreak = 0 }
+        lock.lock()
+        if elapsedMs > 30_000 { successStreak = 0; lock.unlock(); return }
+        if slowStart { limit = min(maxLimit, limit + 4) }
+        else {
+            successStreak += 1
+            if successStreak >= 2 && limit < maxLimit { limit = min(maxLimit, limit + Swift.max(2, maxLimit / 16)); successStreak = 0 }
+        }
+        let ready = takeReady()
+        lock.unlock()
+        for c in ready { c.resume() }
     }
 
     public func recentlyThrottled(_ ms: Int64) -> Bool {

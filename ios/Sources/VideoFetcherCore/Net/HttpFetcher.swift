@@ -186,7 +186,7 @@ public final class URLSessionFetcher: NSObject, HttpFetcher, FileFetching, URLSe
     private var downloads: [ObjectIdentifier: DownloadState] = [:]
     private var taskStats: [ObjectIdentifier: JobStats] = [:]
     private let connectTimeout: TimeInterval
-    public static let defaultSessions = 16
+    public static let defaultSessions = 24
 
     public init(userAgent: String = URLSessionFetcher.defaultUA, connectTimeout: TimeInterval = 15, readTimeout: TimeInterval = 30, maxPerHost: Int = 128,
                 sessions: Int = URLSessionFetcher.defaultSessions) {

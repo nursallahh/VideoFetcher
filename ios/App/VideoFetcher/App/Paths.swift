@@ -43,7 +43,7 @@ enum Paths {
 /// Küçük JSON dosya deposu (atomik yazma). Ayarlar, yer imleri/geçmiş, izleme konumları, giriş bilgileri ve kayıt klasörü
 /// ayrıca anahtar zincirine yedeklenir: anahtar zinciri uygulama silinip yeniden yüklenince de kalır, ilk açılışta geri yüklenir.
 enum StateFile {
-    static let backedUp: Set<String> = ["settings.json", "browser.json", "playback.json", "skips.json", "location.bin", "queue.json"]
+    static let backedUp: Set<String> = ["settings.json", "browser.json", "playback.json", "skips.json", "location.bin", "queue.json", "substyle.json"]
 
     static func read(_ name: String) -> Data? {
         if let d = try? Data(contentsOf: Paths.state(name)) { return d }

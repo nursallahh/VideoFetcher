@@ -25,7 +25,7 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
     static func fileOf(_ dir: URL, _ seg: HlsSegment) -> URL { dir.appendingPathComponent("seg_" + padN(Int64(seg.index), 5) + ".seg") }
 
     public func download(_ segments: [HlsSegment], _ headers: [String: String], _ workDir: URL, _ listener: ProgressListener?,
-                         initialChannels: Int = 32) async throws -> [URL] {
+                         initialChannels: Int = 48) async throws -> [URL] {
         if segments.isEmpty { throw DownloadError(.Unsupported, "HLS segment listesi boş.") }
         FileIO.mkdirs(workDir)
         let gate = AdaptiveGate(min(initialChannels, maxChannels), min: 4, max: maxChannels)
