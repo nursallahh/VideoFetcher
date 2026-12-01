@@ -1,0 +1,280 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// Yanıt gövdesi: parça parça okunur; `nil` dosya sonu.
+public protocol ByteSource: AnyObject {
+    func read(max: Int) async throws -> Data?
+    /// Okumayı başka görevden keser (takılan bağlantı); bekleyen `read` hata fırlatır.
+    func cancel()
+}
+
+public final class HttpResponse {
+    public let code: Int
+    /// Başlık adları küçük harfle.
+    public let headers: [String: String]
+    public let body: ByteSource?
+    public let finalUrl: String
+
+    public init(code: Int, headers: [String: String], body: ByteSource?, finalUrl: String) {
+        self.code = code; self.finalUrl = finalUrl; self.body = body
+        var h: [String: String] = [:]
+        for (k, v) in headers { h[k.lowercased()] = v }
+        self.headers = h
+    }
+
+    public func header(_ name: String) -> String? { headers[name.lowercased()] }
+    public var contentLength: Int64? { header("Content-Length").flatMap { Int64($0.trimmed) }.flatMap { $0 >= 0 ? $0 : nil } }
+    public var contentType: String { header("Content-Type") ?? "" }
+    /// "bytes 0-99/1234" → (0, 99, 1234); toplam "*" ise nil.
+    public var contentRange: (first: Int64, last: Int64, total: Int64?)? {
+        guard let h = header("Content-Range"), let m = HttpResponse.crRe.find(h),
+              let a = Int64(m[1]), let b = Int64(m[2]) else { return nil }
+        return (a, b, Int64(m[3]))
+    }
+    private static let crRe = Rx(#"bytes\s+(\d+)-(\d+)/(\d+|\*)"#)
+
+    public func close() { body?.cancel() }
+    public func abort() { body?.cancel() }
+
+    /// Gövdenin tamamı (en çok `max` bayt).
+    public func readAll(max: Int = 8 << 20) async throws -> Data {
+        guard let body else { return Data() }
+        var out = Data()
+        while out.count < max {
+            guard let chunk = try await body.read(max: min(256 * 1024, max - out.count)) else { break }
+            out.append(chunk)
+        }
+        if out.count > max { out = out.prefix(max) }
+        return out
+    }
+}
+
+/// Ağ soyutlaması: uygulamada URLSession, testlerde bellek içi sahte sunucu.
+public protocol HttpFetcher: AnyObject {
+    /// `range`: kapalı bayt aralığı; `rangeFrom`: açık uçlu ("bytes=N-").
+    func open(_ url: String, headers: [String: String], method: String, range: ClosedRange<Int64>?) async throws -> HttpResponse
+}
+
+public extension HttpFetcher {
+    func open(_ url: String, headers: [String: String] = [:]) async throws -> HttpResponse {
+        try await open(url, headers: headers, method: "GET", range: nil)
+    }
+
+    /// Manifest gibi küçük metinler (en çok `maxBytes`).
+    func fetchText(_ url: String, _ headers: [String: String], maxBytes: Int = 8 << 20) async throws -> String {
+        let r = try await open(url, headers: headers, method: "GET", range: nil)
+        defer { r.close() }
+        guard (200...299).contains(r.code) else { throw httpError(r.code, url) }
+        let d = try await r.readAll(max: maxBytes)
+        return String(decoding: d, as: UTF8.self)
+    }
+
+    func fetchData(_ url: String, _ headers: [String: String], maxBytes: Int = 8 << 20) async throws -> Data {
+        let r = try await open(url, headers: headers, method: "GET", range: nil)
+        defer { r.close() }
+        guard (200...299).contains(r.code) else { throw httpError(r.code, url) }
+        return try await r.readAll(max: maxBytes)
+    }
+
+    /// JSON API (başarısızlıkta nil).
+    func json(_ url: String, _ headers: [String: String], maxBytes: Int = 2 << 20) async -> Any? {
+        guard let r = try? await open(url, headers: headers, method: "GET", range: nil) else { return nil }
+        defer { r.close() }
+        guard (200...299).contains(r.code), let d = try? await r.readAll(max: maxBytes) else { return nil }
+        return Json.decode(d)
+    }
+}
+
+public func httpError(_ code: Int, _ url: String) -> DownloadError {
+    switch code {
+    case 401, 403: return DownloadError(.Http, "Sunucu erişimi reddetti (HTTP \(code)). Bağlantının süresi dolmuş olabilir; videoyu tarayıcıda yeniden açıp tekrar yakalayın.", httpCode: code)
+    case 404, 410: return DownloadError(.NotFound, "Dosya sunucuda bulunamadı (HTTP \(code)).", httpCode: code)
+    case 416: return DownloadError(.Http, "Sunucu istenen aralığı kabul etmedi (HTTP 416).", httpCode: code)
+    case 429, 503: return DownloadError(.Http, "Sunucu şu an yoğun (HTTP \(code)). Biraz bekleyip yeniden deneyin.", httpCode: code)
+    default: return DownloadError(.Http, "Sunucu hata döndürdü (HTTP \(code)): \(Urls.redact(url))", httpCode: code)
+    }
+}
+
+// MARK: - URLSession uygulaması
+
+/// URLSession tabanlı akışlı istemci (iOS, macOS, Windows, Linux).
+/// - `Accept-Encoding: identity`: sıkıştırma Content-Length/Range'i bozmasın.
+/// - Yönlendirmeler URLSession tarafından izlenir; `finalUrl` son adrestir.
+public final class URLSessionFetcher: NSObject, HttpFetcher, URLSessionDataDelegate, @unchecked Sendable {
+    public static let defaultUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+
+    private var session: URLSession!
+    private let userAgent: String
+    private let lock = NSLock()
+    private var streams: [Int: StreamState] = [:]
+    private let connectTimeout: TimeInterval
+
+    public init(userAgent: String = URLSessionFetcher.defaultUA, connectTimeout: TimeInterval = 15, readTimeout: TimeInterval = 30, maxPerHost: Int = 128) {
+        self.userAgent = userAgent
+        self.connectTimeout = connectTimeout
+        super.init()
+        let cfg = URLSessionConfiguration.default
+        cfg.httpMaximumConnectionsPerHost = maxPerHost
+        cfg.timeoutIntervalForRequest = readTimeout
+        cfg.timeoutIntervalForResource = 7 * 24 * 3600
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.urlCache = nil
+        cfg.httpCookieStorage = nil
+        cfg.httpShouldSetCookies = false
+        let q = OperationQueue(); q.maxConcurrentOperationCount = 4
+        session = URLSession(configuration: cfg, delegate: self, delegateQueue: q)
+    }
+
+    deinit { session.invalidateAndCancel() }
+
+    public func open(_ url: String, headers: [String: String], method: String, range: ClosedRange<Int64>?) async throws -> HttpResponse {
+        guard let u = URL(string: url), let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            throw DownloadError(.InvalidInput, "Bağlantı adresi geçersiz.")
+        }
+        var req = URLRequest(url: u)
+        req.httpMethod = method
+        req.timeoutInterval = connectTimeout * 2
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        for (k, v) in headers {
+            let lk = k.lowercased()
+            if lk == "host" || lk == "content-length" || lk == "accept-encoding" || lk == "range" { continue }
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        if let range { req.setValue("bytes=\(range.lowerBound)-\(range.upperBound)", forHTTPHeaderField: "Range") }
+        let task = session.dataTask(with: req)
+        let st = StreamState(task: task)
+        lock.lock(); streams[task.taskIdentifier] = st; lock.unlock()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<HttpResponse, Error>) in
+                st.setResponseContinuation(cont, originalUrl: url)
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private func state(_ task: URLSessionTask) -> StreamState? {
+        lock.lock(); defer { lock.unlock() }
+        return streams[task.taskIdentifier]
+    }
+
+    public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                           completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        state(dataTask)?.didReceive(response)
+        completionHandler(.allow)
+    }
+
+    public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        state(dataTask)?.didReceive(data)
+    }
+
+    public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock(); let st = streams.removeValue(forKey: task.taskIdentifier); lock.unlock()
+        st?.didComplete(error)
+    }
+
+    /// Akış durumu: yanıt başlığı bir devamla, gövde parçaları bir kuyrukla aktarılır.
+    final class StreamState: ByteSource, @unchecked Sendable {
+        private let lock = NSLock()
+        private let task: URLSessionDataTask
+        private var responseCont: CheckedContinuation<HttpResponse, Error>?
+        private var originalUrl = ""
+        private var chunks: [Data] = []
+        private var buffered = 0
+        private var finished = false
+        private var failure: Error?
+        private var readCont: CheckedContinuation<Data?, Error>?
+        private var readMax = Int.max
+        private var suspended = false
+        private static let highWater = 4 << 20
+
+        init(task: URLSessionDataTask) { self.task = task }
+
+        func setResponseContinuation(_ c: CheckedContinuation<HttpResponse, Error>, originalUrl: String) {
+            lock.lock(); responseCont = c; self.originalUrl = originalUrl; lock.unlock()
+        }
+
+        func didReceive(_ response: URLResponse) {
+            lock.lock(); let c = responseCont; responseCont = nil; lock.unlock()
+            guard let c else { return }
+            let http = response as? HTTPURLResponse
+            var headers: [String: String] = [:]
+            for (k, v) in http?.allHeaderFields ?? [:] { headers[String(describing: k)] = String(describing: v) }
+            let isHead = task.originalRequest?.httpMethod == "HEAD"
+            c.resume(returning: HttpResponse(code: http?.statusCode ?? 200, headers: headers, body: isHead ? nil : self,
+                                             finalUrl: response.url?.absoluteString ?? originalUrl))
+        }
+
+        func didReceive(_ data: Data) {
+            lock.lock()
+            if let rc = readCont {
+                readCont = nil
+                var d = data
+                if d.count > readMax { chunks.append(d.subdata(in: readMax..<d.count)); buffered += d.count - readMax; d = d.subdata(in: 0..<readMax) }
+                lock.unlock(); rc.resume(returning: d); return
+            }
+            chunks.append(data); buffered += data.count
+            // Okuyan yavaşsa bellek şişmesin: tampon dolunca akış duraklatılır.
+            if buffered > StreamState.highWater && !suspended { suspended = true; task.suspend() }
+            lock.unlock()
+        }
+
+        func didComplete(_ error: Error?) {
+            lock.lock()
+            finished = true
+            if let error { failure = mapError(error) }
+            let rc = readCont; readCont = nil
+            let resp = responseCont; responseCont = nil
+            let f = failure
+            lock.unlock()
+            if let resp { resp.resume(throwing: f ?? DownloadError(.Network, "Sunucu yanıt vermedi.")) }
+            if let rc { if let f { rc.resume(throwing: f) } else { rc.resume(returning: nil) } }
+        }
+
+        private func mapError(_ e: Error) -> Error {
+            let ns = e as NSError
+            if ns.domain == NSURLErrorDomain {
+                switch ns.code {
+                case NSURLErrorCancelled: return DownloadError(.Network, "Bağlantı kesildi.", underlying: e)
+                case NSURLErrorTimedOut: return DownloadError(.Timeout, "Sunucu zamanında yanıt vermedi. Daha sonra yeniden deneyin.", underlying: e)
+                case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+                    return DownloadError(.Network, "Sunucu bulunamadı. İnternet bağlantınızı kontrol edin.", underlying: e)
+                default: break
+                }
+            }
+            return DownloadError(.Network, "Ağ bağlantısı kurulamadı. Bağlantınızı kontrol edip yeniden deneyin.", underlying: e)
+        }
+
+        func read(max: Int) async throws -> Data? {
+            try Task.checkCancellation()
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (c: CheckedContinuation<Data?, Error>) in
+                    lock.lock()
+                    if !chunks.isEmpty {
+                        var d = chunks.removeFirst()
+                        if d.count > max { chunks.insert(d.subdata(in: max..<d.count), at: 0); d = d.subdata(in: 0..<max) }
+                        buffered -= d.count
+                        if suspended && buffered < StreamState.highWater / 2 { suspended = false; task.resume() }
+                        lock.unlock(); c.resume(returning: d); return
+                    }
+                    if finished { let f = failure; lock.unlock(); if let f { c.resume(throwing: f) } else { c.resume(returning: nil) }; return }
+                    readCont = c; readMax = Swift.max(1, max)
+                    if suspended { suspended = false; task.resume() }
+                    lock.unlock()
+                }
+            } onCancel: { [weak self] in self?.cancel() }
+        }
+
+        func cancel() {
+            lock.lock()
+            let wasSuspended = suspended; suspended = false
+            lock.unlock()
+            if wasSuspended { task.resume() }
+            task.cancel()
+        }
+    }
+}

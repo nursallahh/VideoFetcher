@@ -20,3 +20,8 @@ build/
 local.properties
 .idea/
 *.apk
+.build/
+*.xcodeproj/
+ios/App/build/
+ios/App/Payload/
+.swiftpm/

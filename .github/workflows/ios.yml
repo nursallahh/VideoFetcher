@@ -1,0 +1,88 @@
+name: iOS
+
+on:
+  push:
+    branches: [ ios ]
+    paths: [ 'ios/**', '.github/workflows/ios.yml' ]
+    tags: [ 'ios-v*' ]
+  pull_request:
+    paths: [ 'ios/**', '.github/workflows/ios.yml' ]
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Çekirdek paket: macOS'ta (ffmpeg ile medya testleri dahil) swift test.
+  core-macos:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: ffmpeg (medya testleri için)
+        run: brew install ffmpeg || echo "ffmpeg kurulamadı; medya testleri atlanacak"
+      - name: swift test
+        working-directory: ios
+        run: swift test 2>&1 | tee ../core-macos.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: core-macos-log, path: core-macos.log }
+
+  # Aynı çekirdek Windows'ta: geliştirme ortamı Windows olduğu için orada da derlenip test edildiği doğrulanır.
+  core-windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: compnerd/gha-setup-swift@main
+        with:
+          branch: swift-6.0.3-release
+          tag: 6.0.3-RELEASE
+      - name: swift test
+        working-directory: ios
+        shell: pwsh
+        run: |
+          swift test 2>&1 | Tee-Object -FilePath ..\core-windows.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: core-windows-log, path: core-windows.log }
+
+  # iOS uygulaması: XcodeGen ile proje üretilir, imzasız derlenir, Sideloadly/AltStore için .ipa paketlenir.
+  app:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: XcodeGen
+        run: brew install xcodegen
+      - name: Projeyi üret
+        working-directory: ios/App
+        run: xcodegen generate
+      - name: Derle (imzasız, iphoneos)
+        working-directory: ios/App
+        run: |
+          set -o pipefail
+          xcodebuild -project VideoFetcher.xcodeproj -scheme VideoFetcher -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee ../../app-build.log | grep -E "error:|warning: unre|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Build/Products/Release-iphoneos/VideoFetcher.app
+      - name: IPA paketle
+        working-directory: ios/App
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/VideoFetcher.app Payload/
+          zip -qry ../../VideoFetcher-unsigned.ipa Payload
+          ls -la ../../VideoFetcher-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: app-build-log, path: app-build.log }
+      - uses: actions/upload-artifact@v4
+        with: { name: VideoFetcher-unsigned-ipa, path: VideoFetcher-unsigned.ipa }
+      - name: Sürüm yayınla (ios-v* etiketi)
+        if: startsWith(github.ref, 'refs/tags/ios-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: VideoFetcher-unsigned.ipa
+          prerelease: true
