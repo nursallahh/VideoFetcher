@@ -93,30 +93,36 @@ struct MessageBar: View {
 struct TopBanners: View {
     @EnvironmentObject var app: AppModel
     @ObservedObject var location = LibraryLocation.shared
+    @State private var reauthHidden = false
     var body: some View {
         VStack(spacing: 8) {
-            if location.needsReauthorization && app.tab != .settings {
+            // Öneri ve uyarılar kendiliğinden kaybolur (süre dolunca yanıt "hayır" sayılır).
+            if location.needsReauthorization && app.tab != .settings && !reauthHidden {
                 Banner(icon: "folder.badge.questionmark", text: "Kayıt klasörüne yeniden izin verin; dosyalarınız orada duruyor.") {
                     Button("Ayarlar") { app.tab = .settings }
                 }
+                .task { try? await Task.sleep(nanoseconds: 10_000_000_000); withAnimation { reauthHidden = true } }
             }
             if let r = app.readyToPlay {
                 Banner(icon: "play.fill", text: "Hazır: \(r.name)") {
                     Button("Oynat") { app.readyToPlay = nil; app.playing = r }
                     Button("Kapat") { app.readyToPlay = nil }
                 }
+                .task(id: r.id) { try? await Task.sleep(nanoseconds: 15_000_000_000); if app.readyToPlay?.id == r.id { withAnimation { app.readyToPlay = nil } } }
             }
             if let c = app.clip {
                 Banner(icon: "doc.on.clipboard", text: c.label ?? "Panoda bağlantı") {
                     Button("Aç") { app.useClip(download: false) }
                     Button("Kapat") { app.clip = nil }
                 }
+                .task(id: c.url) { try? await Task.sleep(nanoseconds: 8_000_000_000); if app.clip?.url == c.url { withAnimation { app.clip = nil } } }
             }
             if let p = app.nextPrompt {
                 Banner(icon: "forward.end", text: "\(p.finishedTitle) bitti. Sonraki bölüm indirilsin mi?") {
                     Button("İndir") { app.acceptNextPrompt() }
                     Button("Hayır") { app.nextPrompt = nil }
                 }
+                .task(id: p.finishedTitle) { try? await Task.sleep(nanoseconds: 12_000_000_000); if app.nextPrompt?.finishedTitle == p.finishedTitle { withAnimation { app.nextPrompt = nil } } }
             }
             if let b = app.batch {
                 Banner(icon: "square.stack.3d.down.right", text: "Bölümler aranıyor \(b.done + 1)/\(b.total): \(b.current?.title ?? "")") {
