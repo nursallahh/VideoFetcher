@@ -87,29 +87,33 @@ final class FeatureTests: XCTestCase {
 
     func testF5HlsResumeDoesNotRefetchCompletedSegments() async throws {
         try requireFfmpeg()
-        server.mode = .Slow; server.slowDelayMs = 150   // hızlı makinede ilk çalıştırma iptalden önce bitmesin
         let job = work.appendingPathComponent("job")
         let opts = DownloadOptions(resumable: true)
         let log = ProgressLog(); let l = log.listener
         let srv = server!
+        let segNames = FileIO.listFiles(Fixtures.root.appendingPathComponent("hlsmuxed")).filter { $0.pathExtension == "ts" }.map { $0.lastPathComponent }.sorted()
+        // İlk iki segment hemen iner, kalanlar iptal edilene kadar susar: iptal her makinede yarıda yapılır.
+        let stall: (MockRequest) -> HttpResponse? = { r in
+            let b = [UInt8](repeating: 0x47, count: 188 * 64)
+            return HttpResponse(code: 200, headers: ["Content-Type": "video/mp2t", "Content-Length": "\(b.count)"],
+                                body: MemBody(b, 0, b.count - 1, stallAt: 0), finalUrl: r.url)
+        }
+        srv.routes.withLock { for n in segNames.dropFirst(2) { $0["/hlsmuxed/" + n] = stall } }
         let c = cand(srv.url("hlsmuxed/index.m3u8"), .Hls)
         let t = Task { try await DownloadPipeline(http: srv, remuxer: TestRemuxer()).run(c, job, l, opts) }
-        // En az iki segment bitene kadar bekle (oran, segment indirmeden önceki aşamalarda da ilerleyebilir).
-        func doneSegments(_ m: String) -> Int {   // "Parça 3/6 • …" → 3 ("Parça listesi alınıyor" → 0)
+        func doneSegments(_ m: String) -> Int {   // "Parça 2/6 • …" → 2 ("Parça listesi alınıyor" → 0)
             guard m.hasPrefix("Parça "), let slash = m.firstIndex(of: "/") else { return 0 }
             return Int(m[m.index(m.startIndex, offsetBy: 6)..<slash]) ?? 0
         }
         try await eventually(30_000) { log.all.contains { doneSegments($0.message) >= 2 } }
         t.cancel(); _ = try? await t.value
+        srv.routes.withLock { $0.removeAll() }
         XCTAssertTrue(FileIO.exists(job), "iş klasörü korunmalı")
-        XCTAssertFalse(log.all.contains { $0.message == "Birleştirildi" }, "ilk çalıştırma iptalden önce bitti; test anlamsız")
-        func tsHits() -> Int { server.pathHits.get.filter { $0.key.hasSuffix(".ts") }.values.reduce(0, +) }
+        func tsHits() -> Int { srv.pathHits.get.filter { $0.key.hasSuffix(".ts") }.values.reduce(0, +) }
         let hitsBefore = tsHits()
-        server.mode = .Range
-        let res = try await DownloadPipeline(http: server, remuxer: TestRemuxer()).run(c, job, { _ in }, opts)
+        let res = try await DownloadPipeline(http: srv, remuxer: TestRemuxer()).run(c, job, { _ in }, opts)
         let hitsAfter = tsHits() - hitsBefore
-        let segCount = FileIO.listFiles(Fixtures.root.appendingPathComponent("hlsmuxed")).countWhere { $0.pathExtension == "ts" }
-        XCTAssertLessThan(hitsAfter, segCount, "ikinci çalıştırmada \(hitsAfter) / \(segCount) segment istendi")
+        XCTAssertLessThanOrEqual(hitsAfter, segNames.count - 2, "ikinci çalıştırmada \(hitsAfter) / \(segNames.count) segment istendi")
         XCTAssertTrue((11.0...13.0).contains(try Ffmpeg.probe(res.file).duration))
     }
 
