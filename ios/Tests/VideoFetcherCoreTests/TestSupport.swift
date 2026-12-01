@@ -95,12 +95,11 @@ final class MockServer: HttpFetcher, @unchecked Sendable {
             return HttpResponse(code: 200, headers: ["Content-Type": "text/html; charset=utf-8", "Content-Length": "\(body.count)"], body: MemBody(body, 0, body.count - 1), finalUrl: url)
         }
         let file = root.appendingPathComponent(String(path.dropFirst()))
-        guard FileIO.isFile(file), let d = try? Data(contentsOf: file) else { return HttpResponse(code: 404, headers: [:], body: MemBody([], 0, -1), finalUrl: url) }
-        let bytes = [UInt8](d)
+        guard FileIO.isFile(file), let loaded = loadCached(file) else { return HttpResponse(code: 404, headers: [:], body: MemBody([], 0, -1), finalUrl: url) }
+        let bytes = loaded.0, etag = loaded.1
         let ext = file.pathExtension
         let ct: String
         switch ext { case "m3u8": ct = "application/vnd.apple.mpegurl"; case "mpd": ct = "application/dash+xml"; case "mp4", "php": ct = "video/mp4"; case "ts": ct = "video/mp2t"; default: ct = "application/octet-stream" }
-        let etag = "\"" + String(fnv(bytes), radix: 16) + "\""
         var rh: [String: String] = ["Content-Type": ct, "ETag": etag]
         if mode != .NoRange { rh["Accept-Ranges"] = "bytes" }
         if method == "HEAD" {
@@ -126,6 +125,19 @@ final class MockServer: HttpFetcher, @unchecked Sendable {
         let served = bytesServed
         let body = MemBody(bytes, start, end, step: 64 * 1024, cutAt: cutAt, delayEvery: mode == .Slow ? (16 * 1024, slowDelayMs) : nil, onSent: { served.add(Int64($0)) })
         return HttpResponse(code: status, headers: rh, body: body, finalUrl: url)
+    }
+
+    /// ETag özeti içerik değişmedikçe önbellekten verilir: her Range isteğinde tüm dosyayı bayt bayt özetlemek
+    /// (özellikle hata ayıklama derlemesinde) testleri sunucu tarafında yavaşlatıyordu. Karşılaştırma stdlib'in
+    /// optimize `==`'si ile yapılır, dosya değişirse ETag yeniden hesaplanır.
+    private let fileCache = Locked<[String: (bytes: [UInt8], etag: String)]>([:])
+    func loadCached(_ file: URL) -> ([UInt8], String)? {
+        guard let d = try? Data(contentsOf: file) else { return nil }
+        let bytes = [UInt8](d)
+        if let c = fileCache.get[file.path], c.bytes == bytes { return (c.bytes, c.etag) }
+        let etag = "\"" + String(fnv(bytes), radix: 16) + "\""
+        fileCache.withLock { $0[file.path] = (bytes, etag) }
+        return (bytes, etag)
     }
 
     func fnv(_ b: [UInt8]) -> UInt64 { var h: UInt64 = 0xcbf29ce484222325; for x in b { h = (h ^ UInt64(x)) &* 0x100000001b3 }; return h }

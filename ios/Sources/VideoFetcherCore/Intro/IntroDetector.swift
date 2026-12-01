@@ -184,6 +184,25 @@ public enum IntroDetector {
             }
         } }
         if bestI < 0 { return nil }
+        // Kenar kırpma: koşu, aradaki boşluk toleransı yüzünden ortak olmayan bölgeye (ör. konuşmadaki rastgele
+        // eşleşmelere) taşabilir. Uçlardan, 2 sn'lik pencerede eşleşme yoğunluğu %50'nin altında kaldıkça kırp.
+        let shiftB = bestShift
+        func hit(_ i: Int) -> Bool {
+            let j = i - shiftB
+            return j >= 0 && j < nb && !sa[i] && !sb[j] && (ha[i] ^ hb[j]).nonzeroBitCount <= maxBits
+        }
+        let win = max(1, Int(2_000 / hop))
+        func dense(_ from: Int, _ to: Int) -> Bool {   // [from, to)
+            let lo = max(from, bestI), hi = min(to, bestI + bestLen)
+            if hi <= lo { return false }
+            var h = 0
+            for i in lo..<hi where hit(i) { h += 1 }
+            return h * 2 >= (hi - lo)
+        }
+        var s0 = bestI, e0 = bestI + bestLen
+        while e0 - s0 > minF && !(hit(s0) && dense(s0, s0 + win)) { s0 += 1 }
+        while e0 - s0 > minF && !(hit(e0 - 1) && dense(e0 - win, e0)) { e0 -= 1 }
+        bestI = s0; bestLen = e0 - s0
         let aS = a.startMs + Int64(bestI) * hop, aE = aS + Int64(bestLen) * hop
         let bS = b.startMs + Int64(bestI - bestShift) * hop
         return Segment(aStartMs: aS, aEndMs: aE, bStartMs: bS, bEndMs: bS + Int64(bestLen) * hop)
