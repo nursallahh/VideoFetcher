@@ -76,7 +76,7 @@ public extension Sequence {
     }
     func sumOf(_ f: (Element) -> Double) -> Double { reduce(0) { $0 + f($1) } }
     func sumOfInt(_ f: (Element) -> Int64) -> Int64 { reduce(0) { $0 + f($1) } }
-    func count(where f: (Element) -> Bool) -> Int { reduce(0) { $0 + (f($1) ? 1 : 0) } }
+    func countWhere(_ f: (Element) -> Bool) -> Int { reduce(0) { $0 + (f($1) ? 1 : 0) } }
 }
 
 public extension Array {

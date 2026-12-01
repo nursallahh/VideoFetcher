@@ -76,7 +76,6 @@ public struct ByteWriter {
     public mutating func u8(_ v: Int) { bytes.append(UInt8(truncatingIfNeeded: v)) }
     public mutating func u16(_ v: Int) { bytes.append(UInt8(truncatingIfNeeded: v >> 8)); bytes.append(UInt8(truncatingIfNeeded: v)) }
     public mutating func u32(_ v: Int) { for s in stride(from: 24, through: 0, by: -8) { bytes.append(UInt8(truncatingIfNeeded: v >> s)) } }
-    public mutating func u32(_ v: UInt32) { u32(Int(v)) }
     public mutating func u64(_ v: Int64) { for s in stride(from: 56, through: 0, by: -8) { bytes.append(UInt8(truncatingIfNeeded: v >> Int64(s))) } }
     public mutating func str(_ s: String) { bytes.append(contentsOf: Array(s.utf8)) }
     public mutating func put(_ b: [UInt8]) { bytes.append(contentsOf: b) }
