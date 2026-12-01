@@ -16,7 +16,7 @@ public enum HlsParser {
 
     public static func looksLikeHls(_ text: String?) -> Bool {
         guard let text else { return false }
-        return text.trimStart("\u{FEFF}", " ", "\t", "\r", "\n").hasPrefix("#EXTM3U")
+        return text.trimStart("\u{FEFF}", " ", "\t", "\r", "\n", "\r\n").hasPrefix("#EXTM3U")
     }
 
     public static func parse(_ content: String, baseUrl: String, pageTitle: String, headers: [String: String]) throws -> HlsPlaylist {

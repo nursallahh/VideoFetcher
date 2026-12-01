@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import AVKit
 import AVFoundation
 import MediaPlayer
@@ -314,7 +315,7 @@ struct ShareSheet: UIViewControllerRepresentable {
 }
 
 /// Sistem sesi: iOS'ta yalnızca MPVolumeView'in kaydırıcısı üzerinden değiştirilebilir.
-enum VolumeControl {
+@MainActor enum VolumeControl {
     static let view = MPVolumeView(frame: CGRect(x: -100, y: -100, width: 1, height: 1))
     static func shift(_ d: Float) {
         guard let s = view.subviews.compactMap({ $0 as? UISlider }).first else { return }

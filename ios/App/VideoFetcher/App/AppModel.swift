@@ -374,7 +374,7 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
         hidden.onMeta = { _, og, h1 in meta = (og, h1) }
         let res = CandidateResolver(http)
         hidden.onCandidate = { c in
-            Task { if case .streams(let l, _) = try? await res.resolve(c) { for x in l { found.add(x) } } }
+            Task { if case .streams(let l, _)? = try? await res.resolve(c) { for x in l { found.add(x) } } }
         }
         hidden.load(url)
         let t0 = nowMs()

@@ -18,13 +18,13 @@ public struct SubtitleTrack: Codable, Hashable, Sendable {
     }
 }
 
-public protocol Copyable {}
-public extension Copyable {
+public protocol KtCopy {}
+public extension KtCopy {
     /// Kotlin `copy(...)` karşılığı: `c.with { $0.title = "x" }`.
     func with(_ f: (inout Self) -> Void) -> Self { var c = self; f(&c); return c }
 }
 
-public struct MediaCandidate: Codable, Hashable, Sendable, Copyable {
+public struct MediaCandidate: Codable, Hashable, Sendable, KtCopy {
     public var id: String
     public var url: String
     public var title: String
@@ -107,7 +107,7 @@ public struct DashManifest: Sendable {
     public var subtitles: [SubtitleTrack] = []
 }
 
-public struct DownloadProgress: Sendable, Copyable {
+public struct DownloadProgress: Sendable, KtCopy {
     public var state: JobState
     public var fraction: Double?
     public var downloadedBytes: Int64 = 0
@@ -148,7 +148,7 @@ public struct TimeRange: Codable, Hashable, Sendable {
 
 public enum VideoEffect: String, Codable, CaseIterable, Sendable { case None, HdrToSdr, Cinema, Shrink }
 
-public struct DownloadOptions: Codable, Hashable, Sendable, Copyable {
+public struct DownloadOptions: Codable, Hashable, Sendable, KtCopy {
     public var trim: TimeRange? = nil
     public var effect: VideoEffect = .None
     public var subtitle: SubtitleTrack? = nil

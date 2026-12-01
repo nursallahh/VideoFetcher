@@ -103,7 +103,7 @@ public final class SubtitleGuesser: @unchecked Sendable {
     static let srtStart = Rx(#"^\d+\s*\r?\n\s*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->"#)
 
     static func looksLikeSubtitle(_ t: String) -> Bool {
-        let s = t.trimStart("\u{FEFF}", " ", "\r", "\n")
+        let s = t.trimStart("\u{FEFF}", " ", "\r", "\n", "\r\n")
         return s.hasPrefix("WEBVTT") || srtStart.contains(s.take(300))
     }
 

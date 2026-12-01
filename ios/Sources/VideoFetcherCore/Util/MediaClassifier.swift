@@ -54,7 +54,7 @@ public enum MediaClassifier {
         let len = head.count
         if len >= 8 && head[4] == 0x66 && head[5] == 0x74 && head[6] == 0x79 && head[7] == 0x70 { return .Mp4 } // ftyp
         if len >= 4 && head[0] == 0x1A && head[1] == 0x45 && head[2] == 0xDF && head[3] == 0xA3 { return .WebM }
-        let text = String(decoding: head, as: UTF8.self).trimStart("\u{FEFF}", " ", "\t", "\r", "\n")
+        let text = String(decoding: head, as: UTF8.self).trimStart("\u{FEFF}", " ", "\t", "\r", "\n", "\r\n")
         if text.hasPrefix("#EXTM3U") { return .Hls }
         if text.containsIC("<MPD") { return .Dash }
         if text.startsWithIC("<!doctype html") || text.startsWithIC("<html") || text.containsIC("<head") { return .Html }

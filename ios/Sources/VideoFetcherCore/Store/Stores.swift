@@ -1,7 +1,7 @@
 import Foundation
 
 /// Bir indirme işinin kalıcı kaydı; arayüz de doğrudan bunu gösterir.
-public struct JobRecord: Codable, Identifiable, Hashable, Sendable, Copyable {
+public struct JobRecord: Codable, Identifiable, Hashable, Sendable, KtCopy {
     public var id: String
     public var candidate: MediaCandidate
     public var options: DownloadOptions
@@ -147,7 +147,7 @@ public enum NextEpisodeMode: String, Codable, CaseIterable, Sendable {
 }
 
 /// Uygulama ayarları. Bilinmeyen/eksik alanlar varsayılana düşer (eski ayar dosyaları bozulmaz).
-public struct AppSettings: Codable, Equatable, Sendable, Copyable {
+public struct AppSettings: Codable, Equatable, Sendable, KtCopy {
     public var preset: QualityPreset = .Ask
     public var mobilePreset: QualityPreset = .P720
     public var wifiOnly = false

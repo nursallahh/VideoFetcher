@@ -240,7 +240,8 @@ final class NetworkMonitor: ObservableObject, @unchecked Sendable {
             publish(persist: true)
             let s = SettingsStore.shared.value
             let parsed = MediaNamer.parse(job.title)
-            let nm = s.onlineNames ? await MediaNamer.refine(http, parsed) : parsed
+            var nm = parsed
+            if s.onlineNames { nm = await MediaNamer.refine(http, parsed) }
             let title = nm.display()
             let subDir = s.seriesFolders ? nm.folder() : nil
             let base = FileNameTemplate.render(s.fileNameTemplate, title: title, quality: FileNameTemplate.qualityTag(job.candidate),

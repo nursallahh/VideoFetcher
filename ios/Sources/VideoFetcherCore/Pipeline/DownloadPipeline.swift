@@ -35,7 +35,7 @@ public struct RemuxReport: Sendable {
     }
 }
 
-public struct PipelineResult: Sendable, Copyable {
+public struct PipelineResult: Sendable, KtCopy {
     public var file: URL
     public var mimeType: String
     public var ext: String
