@@ -108,7 +108,7 @@ struct BrowserScreen: View {
                     Text("Korumalı içerik: indirilemez").font(VF.body(13)).foregroundStyle(VF.ink2)
                 } else if !app.all.isEmpty {
                     Circle().fill(VF.red).frame(width: 7, height: 7)
-                    Text("\(app.all.count) video yakalandı").font(VF.display(17)).foregroundStyle(VF.ink)
+                    Text("\(max(app.primary.count, 1)) video yakalandı").font(VF.display(17)).foregroundStyle(VF.ink)
                     if let b = best {
                         AudioChip(code: b.audioLanguage)
                         Text(names[b.id] ?? Labels.quality(b)).font(VF.mono(11)).foregroundStyle(VF.ink2)
@@ -129,7 +129,7 @@ struct BrowserScreen: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(app.all.count) video yakalandı. Listeyi aç")
+        .accessibilityLabel("\(app.primary.count) video yakalandı. Listeyi aç")
     }
 
     @ViewBuilder private func stripCard<C: View>(width: CGFloat, highlight: Bool, @ViewBuilder _ c: () -> C) -> some View {
@@ -238,7 +238,7 @@ struct ResultsSheet: View {
                     }
                 }
                 if !app.other.isEmpty {
-                    Section("Diğer (kısa ya da reklam olabilir)") { ForEach(app.other) { c in CandidateRow(c: c, quality: names[c.id] ?? Labels.quality(c)) } }
+                    Section("Yalnızca ses ve diğerleri (kısa ya da reklam olabilir)") { ForEach(app.other) { c in CandidateRow(c: c, quality: names[c.id] ?? Labels.quality(c)) } }
                 }
                 if !app.episodes.isEmpty {
                     Section {
@@ -404,6 +404,9 @@ struct BookmarksSheet: View {
 struct AudioChip: View {
     let code: String?
     var body: some View {
+        if code != nil { chip }
+    }
+    private var chip: some View {
         Text(AudioLanguage.short(code)).font(VF.mono(9)).foregroundStyle(code == nil ? VF.ink3 : VF.bg)
             .padding(.horizontal, 4).padding(.vertical, 1)
             .background(code == nil ? VF.raised : (code == "tr" ? VF.amber : VF.ink2), in: RoundedRectangle(cornerRadius: 3))

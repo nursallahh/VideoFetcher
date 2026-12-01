@@ -55,6 +55,7 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
     /// Yakalanma sırası (şeritte en yeni önde).
     @Published var captureSeq: [String: Int] = [:]
     private var seqCounter = 0
+    private var lastMetaMs: Int64 = 0
     /// Az önce biten video: üstte "Hazır · Oynat" çubuğu.
     @Published var readyToPlay: LibraryItem? = nil
     @Published var onlineStatus: String? = nil
@@ -190,11 +191,15 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
     private func publishBook() {
         let pref = settings.value.audioPreference
         func rank(_ c: MediaCandidate) -> Int { AudioLanguage.rank(c.audioLanguage, pref) }
-        primary = book.primary.enumerated().sorted { a, b in
+        // "Yalnızca ses" seçenekleri ayrı bir kaynak değildir (aynı akıştan ses); yakalananlar listesinde görüntülerle karışmasın,
+        // seçenekler ekranındaki kalite listesinde durur.
+        let videos = book.primary.filter { !$0.audioOnly }
+        let audioOnly = book.primary.filter { $0.audioOnly }
+        primary = (videos.isEmpty ? book.primary : videos).enumerated().sorted { a, b in
             let ra = rank(a.element), rb = rank(b.element)
             return ra != rb ? ra < rb : a.offset < b.offset
         }.map { $0.element }
-        other = book.other
+        other = (videos.isEmpty ? [] : audioOnly) + book.other
     }
 
     // MARK: Diğer ses kaynakları
@@ -314,6 +319,8 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
 
     func onBrowserCandidate(_ raw: MediaCandidate) {
         let gen = generation
+        // Oynatıcı yüklenince görünen dizi/bölüm yazısı (sayfa başlığı genelse ad buradan gelir).
+        if nowMs() - lastMetaMs > 3_000 { lastMetaMs = nowMs(); browser.collectMeta() }
         Task {
             guard let r = try? await CandidateResolver(http).resolve(raw), gen == generation else { return }
             switch r {

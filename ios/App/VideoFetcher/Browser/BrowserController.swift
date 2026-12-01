@@ -48,6 +48,8 @@ import VideoFetcherCore
         cfg.allowsInlineMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = hidden ? [] : [.audio]
         cfg.allowsAirPlayForMediaPlayback = true
+        // Sayfanın kendi tam ekranı uygulamanın çubuklarını örtmesin: oynatıcı sayfa içinde kalır.
+        if #available(iOS 15.4, *) { cfg.preferences.isElementFullscreenEnabled = false }
         cfg.websiteDataStore = .default()
         let uc = WKUserContentController()
         cfg.userContentController = uc
@@ -57,6 +59,9 @@ import VideoFetcherCore
         uc.addUserScript(WKUserScript(source: Self.prefsScript(), injectionTime: .atDocumentStart, forMainFrameOnly: false))
         uc.addUserScript(WKUserScript(source: Self.snifferJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         if let r = Self.sharedRules, SettingsStore.shared.value.adBlock { uc.add(r) }
+        // iPhone'da "playsinline" taşımayan video oynayınca sistem tam ekranına geçer: her videoya eklenir.
+        uc.addUserScript(WKUserScript(source: "(function(){var f=function(){document.querySelectorAll('video').forEach(function(v){if(!v.hasAttribute('playsinline')){v.setAttribute('playsinline','');v.setAttribute('webkit-playsinline','');v.playsInline=true}})};f();try{new MutationObserver(f).observe(document.documentElement,{childList:true,subtree:true})}catch(e){}})()",
+                                      injectionTime: .atDocumentEnd, forMainFrameOnly: false))
         if SettingsStore.shared.value.adBlock {
             // Açılır pencere ve "arka sekme" reklamları: window.open hiçbir çerçevede pencere açmaz.
             uc.addUserScript(WKUserScript(source: "try{Object.defineProperty(window,'open',{value:function(){return null},writable:false,configurable:false})}catch(e){window.open=function(){return null}}",
@@ -324,9 +329,36 @@ import VideoFetcherCore
         return h
     }
 
-    private func collectMeta() {
+    /// Sayfa başlığı genel olduğunda ("Movies & TV Shows") oynatıcının üstündeki "Dexter · S1 · E4 · Bölüm adı" gibi
+    /// görünür yazılar okunur: sezon/bölüm kalıbı taşıyan ilk görünür metin ve ondan önceki başlık.
+    static let metaJS = #"""
+    (function(){
+      var re=/(S\d{1,2}\s*[·•.:|\-]?\s*E\d{1,4}|\d{1,2}\.\s*Sezon|Sezon\s*\d{1,2}|Season\s*\d{1,2}|\b\d{1,2}x\d{1,3}\b|\d{1,4}\.\s*B[öo]l[üu]m|Episode\s*\d{1,4})/i;
+      var vis=function(el){try{var r=el.getBoundingClientRect();return r.width>0&&r.height>0}catch(e){return false}};
+      var hint='';
+      try{
+        var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),n,c=0;
+        while((n=w.nextNode())&&c++<4000){
+          var t=(n.textContent||'').replace(/\s+/g,' ').trim();
+          if(t.length<3||t.length>140||!re.test(t))continue;
+          var el=n.parentElement; if(!el||!vis(el)||/^(SCRIPT|STYLE|A|OPTION)$/.test(el.tagName))continue;
+          var show='',box=el;
+          for(var k=0;k<3&&box&&!show;k++){
+            var p=box.previousElementSibling;
+            while(p&&!show){var pt=(p.innerText||'').trim().split('\n')[0];if(pt&&pt.length>1&&pt.length<80&&!re.test(pt))show=pt;p=p.previousElementSibling}
+            box=box.parentElement;
+          }
+          hint=(show?show+' ':'')+t; break;
+        }
+      }catch(e){}
+      var h1=((document.querySelector('h1')||{}).textContent||'').trim();
+      return JSON.stringify({og:((document.querySelector('meta[property="og:title"]')||{}).content||''),h1:hint||h1});
+    })()
+    """#
+
+    func collectMeta() {
         let pageUrl = webView.url?.absoluteString ?? ""
-        let meta = "JSON.stringify({og:((document.querySelector('meta[property=\"og:title\"]')||{}).content||''),h1:((document.querySelector('h1')||{}).textContent||'').trim()})"
+        let meta = Self.metaJS
         webView.evaluateJavaScript(meta) { [weak self] r, _ in
             guard let s = r as? String, let o = Json.decode(s) as? [String: Any] else { return }
             Task { @MainActor in self?.onMeta?(pageUrl, jStr(o["og"])?.nilIfBlank, jStr(o["h1"])?.nilIfBlank) }

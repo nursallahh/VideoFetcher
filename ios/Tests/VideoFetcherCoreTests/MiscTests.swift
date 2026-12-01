@@ -177,4 +177,9 @@ final class MiscTests: XCTestCase {
         XCTAssertNil(Urls.siteOf(nil))
         XCTAssertNotEqual(Urls.siteOf("hdfilm.com"), Urls.siteOf("adsrv-click.net"))
     }
+
+    func testNameFromPlayerOverlayWhenPageTitleIsGeneric() {
+        let n = MediaNamer.guess("Movies & TV Shows", nil, "Dexter S1 · E4 · Let's Give the Boy a Hand", "https://cinelite.xyz/watch/1405?s=1&e=4")
+        XCTAssertEqual("Dexter", n.title); XCTAssertEqual(1, n.season); XCTAssertEqual(4, n.episode)
+    }
 }

@@ -20,7 +20,7 @@ public enum MediaNamer {
         public func folder() -> String? { isSeries ? "\(FileNames.sanitize(title))/Sezon " + pad2(season ?? 1) : nil }
     }
 
-    static let seRe = Rx(#"(?i)S(\d{1,2})\s*[._ -]?\s*E(\d{1,4})|(\d{1,2})\.?[\s_-]*sezon[\s_-]*(\d{1,4})\.?[\s_-]*b[oö]l[uü]m|(\d{1,2})x(\d{1,4})|sezon[-_ ]?(\d{1,2})[-_ ]+b[oö]l[uü]m[-_ ]?(\d{1,4})|season[-_ ]?(\d{1,2})[-_ ]+episode[-_ ]?(\d{1,4})"#)
+    static let seRe = Rx(#"(?i)S(\d{1,2})\s*[._ ·•:|,/-]?\s*E(\d{1,4})|(\d{1,2})\.?[\s_-]*sezon[\s_-]*(\d{1,4})\.?[\s_-]*b[oö]l[uü]m|(\d{1,2})x(\d{1,4})|sezon[-_ ]?(\d{1,2})[-_ ]+b[oö]l[uü]m[-_ ]?(\d{1,4})|season[-_ ]?(\d{1,2})[-_ ]+episode[-_ ]?(\d{1,4})"#)
     static let epRe = Rx(#"(?i)(\d{1,4})\.?\s*b[oö]l[uü]m|b[oö]l[uü]m[-_ ]?(\d{1,4})|episode[-_ ]?(\d{1,4})|\bep[-_ ]?(\d{1,4})"#)
     static let yearRe = Rx(#"(?<!\d)(19[3-9]\d|20[0-4]\d)(?!\d)"#)
     static let noise = Rx(#"(?i)(?<![\p{L}\p{N}])([iİ]zle|watch|türkçe|altyazılı|altyazili|dublaj|1080p|720p|480p|4k|full|hd|online|tek parça|ücretsiz|free)(?![\p{L}\p{N}])"#)
