@@ -131,10 +131,12 @@ final class CdnSimTests: XCTestCase {
     }
 
     func testManyChannelsOnFastCdn() async throws {
-        let cdn = Cdn(64 * 1024 * 1024); cdn.perConnBytesPerSec = 512 * 1024
-        let r = try await run(cdn, "çok-kanal")
-        XCTAssertGreaterThanOrEqual(r.peak, 48, "yeterince kanal açılmadı")
+        // Bağlantı başına 512 KB/s, sınırsız eşzamanlılık, 160 MB: hız ancak 100+ kanalla elde edilir (Kotlin testiyle aynı ölçek).
+        let cdn = Cdn(160 * 1024 * 1024); cdn.perConnBytesPerSec = 512 * 1024
+        let r = try await run(cdn, "100+kanal")
+        XCTAssertGreaterThanOrEqual(r.peak, 96, "yeterince kanal açılmadı")
         XCTAssertTrue(r.monotonic); XCTAssertLessThan(r.overfetch, 1.05)
+        XCTAssertGreaterThan(r.mbps, 25, "yavaş")
     }
 
     func testRangeIgnoredUnderLoadDoesNotRestartFromZero() async throws {

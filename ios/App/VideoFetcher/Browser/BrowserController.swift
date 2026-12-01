@@ -174,7 +174,7 @@ import VideoFetcherCore
 
     private func mediaKey(_ u: String) -> String { (Urls.hostOf(u) ?? "") + Urls.pathOnly(u) }
 
-    private func emit(_ url: String, _ proto: StreamProtocol, frameUrl: String?, prefetched: String?) {
+    private func emit(_ url: String, _ proto: VideoFetcherCore.StreamProtocol, frameUrl: String?, prefetched: String?) {
         if MediaClassifier.isBlockedAdHost(Urls.hostOf(url)) { return }
         let key = mediaKey(url) + (prefetched != nil ? "#m" : "")
         if seen.contains(key) { return }

@@ -95,7 +95,11 @@ final class FeatureTests: XCTestCase {
         let c = cand(srv.url("hlsmuxed/index.m3u8"), .Hls)
         let t = Task { try await DownloadPipeline(http: srv, remuxer: TestRemuxer()).run(c, job, l, opts) }
         // En az iki segment bitene kadar bekle (oran, segment indirmeden önceki aşamalarda da ilerleyebilir).
-        try await eventually(30_000) { log.all.contains { $0.message.hasPrefix("Parça ") && !$0.message.hasPrefix("Parça 0/") && !$0.message.hasPrefix("Parça 1/") } }
+        func doneSegments(_ m: String) -> Int {   // "Parça 3/6 • …" → 3 ("Parça listesi alınıyor" → 0)
+            guard m.hasPrefix("Parça "), let slash = m.firstIndex(of: "/") else { return 0 }
+            return Int(m[m.index(m.startIndex, offsetBy: 6)..<slash]) ?? 0
+        }
+        try await eventually(30_000) { log.all.contains { doneSegments($0.message) >= 2 } }
         t.cancel(); _ = try? await t.value
         XCTAssertTrue(FileIO.exists(job), "iş klasörü korunmalı")
         func tsHits() -> Int { server.pathHits.get.filter { $0.key.hasSuffix(".ts") }.values.reduce(0, +) }
