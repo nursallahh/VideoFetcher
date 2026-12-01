@@ -87,6 +87,19 @@ public final class DownloadPipeline: @unchecked Sendable {
         FileIO.mkdirs(workDir)
         let progress = MonotonicProgress(listener)
         let effectShare: Double = candidate.audioOnly ? 0 : (options.effect == .Shrink ? 0.5 : ((options.effect != .None || burn) ? 0.3 : 0))
+        // Altyazı, video inerken paralel aranır (site → internet, dosyaya gerek olmadan): indirme bitince beklenmez.
+        let earlyLangs = (options.subtitle == nil && !candidate.audioOnly)
+            ? (options.subtitleLang ?? options.onlineSubtitleLang ?? "").components(separatedBy: ",").map { $0.trimmed }.filter { !$0.isBlank } : []
+        let allowOnline = options.onlineSubtitleLang != nil
+        let resolver = self.resolver
+        let early: Task<SubtitleResolver.Found?, Never>? = earlyLangs.isEmpty ? nil : Task {
+            for l in earlyLangs {
+                if let f = await resolver.site(candidate, l) { return f }
+                if allowOnline, let f = await resolver.online(candidate.title, nil, l, candidate.durationSeconds) { return f }
+            }
+            return nil
+        }
+        defer { early?.cancel() }
         do {
             progress.scale(0, 1 - effectShare)
             let t0 = nowMs()
@@ -109,9 +122,16 @@ public final class DownloadPipeline: @unchecked Sendable {
                     found = SubtitleResolver.Found(cues: cs, lang: SubtitleLang.fromHints(sub), source: .Site, label: "Seçilen altyazı")
                 } else if let wl = wantLang, isVideo {
                     progress.emit(DownloadProgress(.Merging, nil, 0, nil, "\(SubtitleLang.langName(wl)) altyazı aranıyor…"))
-                    for l in wl.components(separatedBy: ",").map({ $0.trimmed }).filter({ !$0.isBlank }) {
-                        if let f = await resolver.resolve(candidate, result.file, l, allowOnline: options.onlineSubtitleLang != nil) { found = f; break }
+                    let ts = nowMs()
+                    found = await early?.value
+                    if found == nil {
+                        // Paralel arama bulamadı: dosyanın içindeki izler ve dosya karmasıyla internet.
+                        for l in wl.components(separatedBy: ",").map({ $0.trimmed }).filter({ !$0.isBlank }) {
+                            if let f = await resolver.embedded(result.file, l) { found = f; break }
+                            if allowOnline, let f = await resolver.online(candidate.title, result.file, l, candidate.durationSeconds) { found = f; break }
+                        }
                     }
+                    stats.note("Altyazı: \(found.map { "\($0.label) (\(SubtitleLang.langName($0.lang)))" } ?? "bulunamadı") · indirme sonrası \((nowMs() - ts) / 1000) sn")
                 }
             } catch is CancellationError { throw CancellationError()
             } catch {
@@ -122,6 +142,8 @@ public final class DownloadPipeline: @unchecked Sendable {
                 var syncNote: String? = nil
                 if found.source == .Online, let speech, options.autoSyncSubtitles {
                     progress.emit(DownloadProgress(.Merging, nil, 0, nil, "Altyazı sese göre eşitleniyor…"))
+                    let tsync = nowMs()
+                    defer { stats.note("Altyazı eşitleme \((nowMs() - tsync) / 1000) sn") }
                     let dur = await speech.durationMs(result.file)
                     let file = result.file
                     if let r = try? await SubtitleSync.estimateAdaptive(list, dur, { span in try await speech.windows(file, spanMs: span) }) {

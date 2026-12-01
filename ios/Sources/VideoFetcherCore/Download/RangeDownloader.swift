@@ -220,7 +220,7 @@ public final class RangeDownloader: @unchecked Sendable {
                 guard let input = r.body else { throw DownloadError(.Network, "Sunucu boş yanıt döndürdü.") }
                 while let d = try await input.read(max: Self.BUFFER) {
                     try Task.checkCancellation()
-                    try out.write(contentsOf: d)
+                    try withPool { try out.write(contentsOf: d) }
                     done += Int64(d.count)
                     listener?(DownloadProgress(.Downloading, expected.map { Double(done) / Double($0) }, done, expected, append ? "Kaldığı yerden devam" : "Tek bağlantı"))
                 }
@@ -450,7 +450,7 @@ public final class RangeDownloader: @unchecked Sendable {
                     if want <= 0 { break }
                     guard let d = try await input.read(max: want) else { break }
                     let take = d.count > want ? d.prefix(want) : d
-                    try out.write(contentsOf: take)
+                    try withPool { try out.write(contentsOf: take) }
                     pc.got.add(Int64(take.count))
                     watch.lastByte.set(nowMs())
                     onBytes(Int64(take.count))

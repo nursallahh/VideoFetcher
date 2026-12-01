@@ -119,7 +119,7 @@ public extension HttpFetcher {
         if let input = r.body {
             while let d = try await input.read(max: RangeDownloader.BUFFER) {
                 try Task.checkCancellation()
-                try out.write(contentsOf: d); written += Int64(d.count)
+                try withPool { try out.write(contentsOf: d) }; written += Int64(d.count)
                 progress(Int64(d.count))
             }
         }

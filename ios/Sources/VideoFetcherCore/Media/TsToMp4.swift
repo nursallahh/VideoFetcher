@@ -104,7 +104,7 @@ public enum TsToMp4 {
                 left = min(p.length, FileIO.size(p.file) - p.offset)
             }
             let want = Int(min(Int64(len), left))
-            guard let d = try? fh!.read(upToCount: want), !d.isEmpty else { left = 0; return read(&b, off, len) }
+            guard let d = withPool({ try? fh!.read(upToCount: want) }), !d.isEmpty else { left = 0; return read(&b, off, len) }
             b.replaceSubrange(off..<(off + d.count), with: d)
             left -= Int64(d.count); consumed += Int64(d.count)
             return d.count
@@ -566,7 +566,7 @@ public enum TsToMp4 {
 
         private func flush() throws {
             if buffer.isEmpty { return }
-            try fh.write(contentsOf: Data(buffer))
+            try withPool { try fh.write(contentsOf: Data(buffer)) }
             buffer.removeAll(keepingCapacity: true)
         }
 

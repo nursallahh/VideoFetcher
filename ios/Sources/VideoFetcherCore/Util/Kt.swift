@@ -310,3 +310,14 @@ public func urlEncode(_ s: String) -> String {
     let enc = s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     return enc.replacingOccurrences(of: " ", with: "+")
 }
+
+
+/// Uzun dosya döngülerinde Foundation'ın otomatik bırakılan nesneleri (FileHandle okumaları) birikmesin.
+/// Darwin'de bir otomatik bırakma havuzu; diğer sistemlerde doğrudan çağrı.
+@inline(__always) public func withPool<T>(_ body: () throws -> T) rethrows -> T {
+    #if canImport(ObjectiveC)
+    return try autoreleasepool(invoking: body)
+    #else
+    return try body()
+    #endif
+}

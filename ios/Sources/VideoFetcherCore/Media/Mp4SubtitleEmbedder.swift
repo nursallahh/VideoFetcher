@@ -74,8 +74,12 @@ public enum Mp4SubtitleEmbedder {
             try fh.seek(toOffset: UInt64(b.start))
             var left = b.size
             while left > 0 {
-                guard let d = try fh.read(upToCount: Int(min(Int64(4 << 20), left))), !d.isEmpty else { break }
-                try out.write(contentsOf: d); left -= Int64(d.count)
+                let n = try withPool { () -> Int in
+                    guard let d = try fh.read(upToCount: Int(min(Int64(4 << 20), left))), !d.isEmpty else { return 0 }
+                    try out.write(contentsOf: d); return d.count
+                }
+                if n == 0 { break }
+                left -= Int64(n)
             }
         }
         var hdr = ByteWriter(); hdr.u32(1); hdr.str("mdat"); hdr.u64(16 + Int64(sampleData.count))

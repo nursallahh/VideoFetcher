@@ -105,8 +105,12 @@ public enum SegmentMerger {
             try r.seek(toOffset: UInt64(p.offset))
             var left = p.length
             while left > 0 {
-                guard let d = try r.read(upToCount: Int(min(Int64(1 << 20), left))), !d.isEmpty else { break }
-                try h.write(contentsOf: d); left -= Int64(d.count)
+                let n = try withPool { () -> Int in
+                    guard let d = try r.read(upToCount: Int(min(Int64(1 << 20), left))), !d.isEmpty else { return 0 }
+                    try h.write(contentsOf: d); return d.count
+                }
+                if n == 0 { break }
+                left -= Int64(n)
             }
         }
     }
@@ -129,7 +133,7 @@ public enum SegmentMerger {
             let off = container != .Unknown ? (payload(first, first.count)?.0 ?? 0) : 0
             if off > 0 { JobStats.current?.fakeHeaders.increment() }
             try h.write(contentsOf: Data(first[off...]))
-            while let d = try r.read(upToCount: 1 << 20), !d.isEmpty { try h.write(contentsOf: d) }
+            while try withPool({ () -> Bool in guard let d = try r.read(upToCount: 1 << 20), !d.isEmpty else { return false }; try h.write(contentsOf: d); return true }) {}
         }
         return (out, container)
     }
