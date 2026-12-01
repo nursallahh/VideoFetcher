@@ -1,36 +1,86 @@
 import SwiftUI
 import VideoFetcherCore
 
+/// Dört bölüm: Tarayıcı · Kurgu (indirmeler) · Raf (kütüphane) · Ayarlar. Bölümler canlı tutulur (tarayıcı sayfası,
+/// kaydırma konumları sekme değişince kaybolmaz); alt gezinme tasarımdaki gibi üstte kırmızı çizgiyle seçili bölümü gösterir.
 struct RootView: View {
     @EnvironmentObject var app: AppModel
     @ObservedObject var coordinator = DownloadCoordinator.shared
 
-    var activeCount: Int { coordinator.jobs.countWhere { $0.isActive } }
+    var section: AppTab { app.tab == .vault ? .settings : app.tab }
 
     var body: some View {
-        TabView(selection: $app.tab) {
-            FindView().tabItem { Label("Bul", systemImage: "magnifyingglass") }.tag(AppTab.find)
-            QueueView().tabItem { Label("Sıra", systemImage: "arrow.down.circle") }.tag(AppTab.queue)
-                .badge(activeCount)
-            FilesView().tabItem { Label("Dosyalarım", systemImage: "folder") }.tag(AppTab.files)
-            VaultView().tabItem { Label("Kasa", systemImage: "lock.shield") }.tag(AppTab.vault)
-            SettingsView().tabItem { Label("Ayarlar", systemImage: "gearshape") }.tag(AppTab.settings)
+        VStack(spacing: 0) {
+            ZStack {
+                page(.find) { BrowserScreen() }
+                page(.queue) { CutScreen() }
+                page(.files) { ShelfScreen() }
+                page(.settings) { SettingsView() }
+            }
+            NavBar(section: section, activeCount: coordinator.jobs.countWhere { JobRecord.RUNNING.contains($0.state) }) { app.tab = $0 }
         }
-        .overlay(alignment: .bottom) { MessageBar() }
+        .background(VF.bg.ignoresSafeArea())
+        .overlay(alignment: .bottom) { MessageBar().padding(.bottom, 72) }
         .overlay(alignment: .top) { TopBanners() }
         // Görünmez tarayıcı (toplu bölüm / bağlantı tazeleme): pencere hiyerarşisinde olmalı ki betikler çalışsın.
         .background(WebViewHost(controller: app.hidden).frame(width: 2, height: 2).opacity(0.01).allowsHitTesting(false))
         .fullScreenCover(item: $app.playing) { item in PlayerView(item: item).environmentObject(app) }
+        .preferredColorScheme(.dark)
+        .tint(VF.red)
+    }
+
+    @ViewBuilder private func page<V: View>(_ t: AppTab, @ViewBuilder _ v: () -> V) -> some View {
+        v().opacity(section == t ? 1 : 0).allowsHitTesting(section == t).accessibilityHidden(section != t)
     }
 }
 
-/// Kısa bilgi mesajı (Android Snackbar).
+struct NavBar: View {
+    let section: AppTab
+    let activeCount: Int
+    let select: (AppTab) -> Void
+    struct Item: Identifiable { let tab: AppTab; let label: String; let icon: String; var id: String { label } }
+    private let items: [Item] = [
+        Item(tab: .find, label: "Tarayıcı", icon: "globe"), Item(tab: .queue, label: "Kurgu", icon: "arrow.down.to.line"),
+        Item(tab: .files, label: "Raf", icon: "folder"), Item(tab: .settings, label: "Ayarlar", icon: "slider.horizontal.3"),
+    ]
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(items) { it in
+                let t = it.tab, label = it.label, icon = it.icon
+                Button { select(t) } label: {
+                    VStack(spacing: 4) {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: icon).font(.system(size: 19))
+                            if t == .queue && activeCount > 0 {
+                                Text("\(activeCount)").font(VF.mono(9)).foregroundStyle(VF.bg)
+                                    .padding(.horizontal, 4).background(VF.amber, in: Capsule()).offset(x: 10, y: -6)
+                            }
+                        }
+                        Text(label).font(VF.body(11))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .foregroundStyle(section == t ? VF.ink : VF.ink3)
+                    .overlay(alignment: .top) { if section == t { Rectangle().fill(VF.red).frame(height: 2) } }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(section == t ? .isSelected : [])
+            }
+        }
+        .background(VF.bg)
+        .overlay(alignment: .top) { Rectangle().fill(VF.hairline).frame(height: 1) }
+    }
+}
+
+/// Kısa bilgi mesajı.
 struct MessageBar: View {
     @EnvironmentObject var app: AppModel
     var body: some View {
         if let m = app.message {
-            Text(m).font(.callout).foregroundStyle(.white).padding(.horizontal, 16).padding(.vertical, 10)
-                .background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 12)).padding(.bottom, 64).padding(.horizontal, 16)
+            Text(m).font(VF.body(14)).foregroundStyle(VF.ink).padding(.horizontal, 16).padding(.vertical, 12)
+                .background(VF.raised, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(VF.hairline))
+                .padding(.horizontal, 16)
                 .onTapGesture { app.message = nil }
                 .task(id: m) { try? await Task.sleep(nanoseconds: 3_500_000_000); if app.message == m { app.message = nil } }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -43,6 +93,12 @@ struct TopBanners: View {
     @EnvironmentObject var app: AppModel
     var body: some View {
         VStack(spacing: 8) {
+            if let r = app.readyToPlay {
+                Banner(icon: "play.fill", text: "Hazır: \(r.name)") {
+                    Button("Oynat") { app.readyToPlay = nil; app.playing = r }
+                    Button("Kapat") { app.readyToPlay = nil }
+                }
+            }
             if let c = app.clip {
                 Banner(icon: "doc.on.clipboard", text: c.label ?? "Panoda bağlantı") {
                     Button("Aç") { app.useClip(download: false) }
@@ -70,15 +126,12 @@ struct Banner<Actions: View>: View {
     @ViewBuilder var actions: () -> Actions
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: icon).foregroundStyle(.tint)
-            Text(text).font(.subheadline).lineLimit(2)
+            Image(systemName: icon).foregroundStyle(VF.red)
+            Text(text).font(VF.body(14)).foregroundStyle(VF.ink).lineLimit(2)
             Spacer(minLength: 4)
-            HStack(spacing: 10) { actions() }.font(.subheadline.bold())
+            HStack(spacing: 12) { actions() }.font(VF.body(14, .semibold)).foregroundStyle(VF.red)
         }
-        .padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)).shadow(radius: 4, y: 2)
+        .padding(12).background(VF.raised, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(VF.hairline))
     }
-}
-
-extension View {
-    func card() -> some View { padding(12).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14)) }
 }

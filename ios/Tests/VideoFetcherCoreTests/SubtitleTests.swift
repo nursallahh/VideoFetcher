@@ -277,4 +277,22 @@ final class SubtitleTests: XCTestCase {
         let text = try await OnlineSubtitles(server).download(SubtitleTrack(language: "tr", name: "SubDL · Dexter S01", url: url, format: "online"))
         XCTAssertTrue(text.contains("Bolum 3")); XCTAssertFalse(text.contains("Bolum 1"))
     }
+
+    /// Uçtan uca internet araması: gerçek biçimli IMDb öneri ve OpenSubtitles (Stremio v3) yanıtlarıyla.
+    /// (Kaçışlı "\/" adresler, iç içe nesneler, sayı alanları, 3 harfli dil kodu.)
+    func testOnlineSearchEndToEndWithRealisticResponses() async throws {
+        let imdb = #"{"d":[{"i":{"height":1500,"imageUrl":"https:\/\/m.media-amazon.com\/images\/M\/x.jpg","width":1000},"id":"tt0903747","l":"Breaking Bad","q":"TV series","qid":"tvSeries","rank":15,"s":"Bryan Cranston, Aaron Paul","y":2008,"yr":"2008-2013"},{"id":"tt1232456","l":"Breaking Bad: Original Minisodes","qid":"tvMiniSeries","y":2009}],"q":"breaking bad","v":1}"#
+        let subs = #"{"subtitles":[{"id":"1952","url":"https:\/\/subs5.strem.io\/en\/download\/file\/1952","SubEncoding":"UTF-8","lang":"tur","m":"i","g":"2"},{"id":"77","url":"https:\/\/subs5.strem.io\/en\/download\/file\/77","lang":"eng"}],"cacheMaxAge":14400}"#
+        server.routes.withLock {
+            $0["/suggestion/b/breaking+bad.json"] = { r in jsonResponse(imdb, r.url) }
+            $0["/subtitles/series/tt0903747:2:7.json"] = { r in jsonResponse(subs, r.url) }
+        }
+        let found = await OnlineSubtitles(server).search("Breaking Bad 2. Sezon 7. Bölüm İzle | DiziSitesi", lang: "tr")
+        XCTAssertEqual(1, found.count, "\(found.map { $0.name })")
+        XCTAssertEqual("https://subs5.strem.io/en/download/file/1952", found.first?.url)
+        XCTAssertEqual("online", found.first?.format)
+        XCTAssertTrue(found.first?.name.hasPrefix("OpenSubtitles") == true)
+        let en = await OnlineSubtitles(server).search("Breaking Bad S02E07", lang: "en")
+        XCTAssertEqual(["https://subs5.strem.io/en/download/file/77"], en.map { $0.url })
+    }
 }

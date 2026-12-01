@@ -33,6 +33,8 @@ struct VideoFetcherApp: App {
                 Vault.shared.lock()
                 if DownloadCoordinator.shared.jobs.contains(where: { $0.isActive }) {
                     DownloadCoordinator.shared.scheduleBackgroundResume(earliest: Date(timeIntervalSinceNow: 60))
+                    // Arka planda iOS indirmeyi yavaşlatır ve ~30 sn sonra durdurur: kullanıcıyı hemen geri çağır.
+                    Notifier.post(title: "İndirme sürüyor", body: "Tam hızda bitmesi için VideoFetcher'ı açık tutun. Arka planda iOS indirmeyi kısa sürede durdurur.")
                 }
             default: break
             }

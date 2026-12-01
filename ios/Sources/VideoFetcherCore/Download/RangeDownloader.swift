@@ -27,6 +27,29 @@ final class InflightSet: @unchecked Sendable {
     func remove(_ k: Int) { lock.lock(); items.removeValue(forKey: k); lock.unlock() }
     func all() -> [Inflight] { lock.lock(); defer { lock.unlock() }; return Array(items.values) }
 
+    /// Tüm indirme için genel bekçi: `bytes` hiç artmıyorsa (sunucu bağlantıları askıda tutuyor, yanıt vermiyor)
+    /// önce kullanıcıya bildirilir (`onQuiet`), `resetMs` sonunda açık bağlantıların hepsi kesilip bağlantı sayısı yarıya indirilir.
+    func progressGuard(_ bytes: AtomicInt64, _ gate: AdaptiveGate, stats: JobStats?, noticeMs: Int64 = 12_000, resetMs: Int64 = 40_000,
+                       onQuiet: @escaping (Int64) -> Void) -> Task<Void, Never> {
+        Task { [weak self] in
+            var last = bytes.value, lastAt = nowMs(), lastNotice: Int64 = 0
+            while !Task.isCancelled {
+                try? await sleepMs(1_000)
+                guard let self else { return }
+                let now = nowMs(), b = bytes.value
+                if b != last { last = b; lastAt = now; continue }
+                let quiet = now - lastAt
+                if quiet >= noticeMs && now - lastNotice >= 4_000 { lastNotice = now; onQuiet(quiet / 1000) }
+                if quiet >= resetMs {
+                    lastAt = now
+                    stats?.stalls.increment()
+                    gate.reportThrottle()
+                    for f in self.all() { f.resp.abort() }
+                }
+            }
+        }
+    }
+
     func watchdog(stallMs: Int64, stats: JobStats?) -> Task<Void, Never> {
         Task { [weak self] in
             while !Task.isCancelled {
@@ -69,8 +92,11 @@ public final class RangeDownloader: @unchecked Sendable {
     let retryDelayMs: Int64
     let stallMs: Int64
 
-    public init(_ http: HttpFetcher, freeSpace: @escaping (URL) -> Int64 = FileIO.freeSpace, retryDelayMs: Int64 = 400, stallMs: Int64 = 8_000) {
-        self.http = http; self.freeSpace = freeSpace; self.retryDelayMs = retryDelayMs; self.stallMs = stallMs
+    let maxChannels: Int
+
+    public init(_ http: HttpFetcher, freeSpace: @escaping (URL) -> Int64 = FileIO.freeSpace, retryDelayMs: Int64 = 400, stallMs: Int64 = 8_000,
+                maxChannels: Int = RangeDownloader.MAX_CHANNELS) {
+        self.http = http; self.freeSpace = freeSpace; self.retryDelayMs = retryDelayMs; self.stallMs = stallMs; self.maxChannels = max(4, maxChannels)
     }
 
     public func probe(_ url: String, _ headers: [String: String]) async throws -> ProbeResult {
@@ -203,7 +229,7 @@ public final class RangeDownloader: @unchecked Sendable {
         var ranges: [ClosedRange<Int64>] = []
         var p: Int64 = 0
         while p < total { ranges.append(p...min(p + chunk - 1, total - 1)); p += chunk }
-        let gate = AdaptiveGate(initial, min: 4, max: Self.MAX_CHANNELS)
+        let gate = AdaptiveGate(min(initial, maxChannels), min: 4, max: maxChannels)
         let doneSet = state.lock.withLock { $0.done }
         func chunkLen(_ r: ClosedRange<Int64>) -> Int64 { r.upperBound - r.lowerBound + 1 }
         var startAt: [Int: Int64] = [:]
@@ -240,6 +266,10 @@ public final class RangeDownloader: @unchecked Sendable {
             shown.max(d) { v in listener?(DownloadProgress(.Downloading, Double(v) / Double(total), v, total, "\(gate.currentLimit) bağlantı")) }
         }
         let deferred = Locked<[(Piece, DownloadError)]>([])
+        let guardTask = inflight.progressGuard(done, gate, stats: stats) { secs in
+            shown.read { v in listener?(DownloadProgress(.Downloading, Double(v) / Double(total), v, total, "Sunucu \(secs) sn'dir veri göndermiyor · bağlantılar yenileniyor (\(gate.currentLimit))")) }
+        }
+        defer { guardTask.cancel() }
 
         func runPiece(_ pc: Piece) async throws {
             let t0 = nowMs()

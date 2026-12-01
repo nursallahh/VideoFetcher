@@ -5,6 +5,10 @@ import VideoFetcherCore
 
 enum AppTab: Hashable { case find, queue, files, vault, settings }
 
+/// Tarayıcı ekranındaki sayfalar. Tek bir `sheet(item:)` ile sunulur: SwiftUI aynı görünümden iki sayfayı üst üste açamadığı için
+/// "Yakalananlar" listesi açıkken "İndir"e basılınca seçenekler, liste kapatılana kadar görünmüyordu.
+enum FindSheet: String, Identifiable { case results, options, tabs, bookmarks; var id: String { rawValue } }
+
 /// Seçenekler ekranının taslağı.
 struct OptionsDraft: Equatable {
     var qualityId: String? = nil
@@ -40,7 +44,15 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
     @Published var warnings: [String] = []
     @Published var episodes: [Episodes.Episode] = []
     @Published var draft = OptionsDraft()
-    @Published var optionsOpen = false
+    @Published var findSheet: FindSheet? = nil
+    var optionsOpen: Bool {
+        get { findSheet == .options }
+        set { if newValue { findSheet = .options } else if findSheet == .options { findSheet = nil } }
+    }
+    @Published var subtitleQuery = ""
+    /// Az önce biten video: üstte "Hazır · Oynat" çubuğu.
+    @Published var readyToPlay: LibraryItem? = nil
+    @Published var onlineStatus: String? = nil
     @Published var message: String? = nil
     @Published var nextPrompt: NextPrompt? = nil
     @Published var batch: BatchState? = nil
@@ -239,7 +251,9 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
         let s = settings.value
         draft = OptionsDraft(qualityId: c.id, subtitleLang: s.saveSubtitles ? s.preferredSubtitleLanguage : nil, name: named(c).display())
         onlineSubs = []
-        optionsOpen = true
+        onlineStatus = nil
+        subtitleQuery = draft.name
+        findSheet = .options
     }
 
     func buildOptions() -> (MediaCandidate, DownloadOptions)? {
@@ -315,15 +329,39 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
         }
     }
 
-    func searchOnlineSubtitles(_ lang: String) {
-        guard let c = draftCandidate else { return }
+    /// İnternette altyazı arar. Sorgu kullanıcı tarafından düzenlenebilir (site başlığı çoğu zaman dizi adından fazlasını içerir);
+    /// "tr,en" gibi bir dil listesinde sırayla denenir. Sonuç ya da "bulunamadı" bilgisi seçenekler ekranında gösterilir.
+    func searchOnlineSubtitles(_ langs: String? = nil) {
+        guard draftCandidate != nil else { return }
+        let list = (langs ?? draft.subtitleLang ?? settings.value.preferredSubtitleLanguage).components(separatedBy: ",").map { $0.trimmed }.filter { !$0.isBlank }
+        let query = subtitleQuery.ifBlank(draft.name).trimmed
+        guard !query.isBlank else { onlineStatus = "Aranacak bir ad yazın"; return }
+        let parsed = OnlineSubtitles.parse(query)
+        guard !parsed.title.isBlank else { onlineStatus = "Bu addan dizi/film adı çıkarılamadı; adı düzenleyip yeniden deneyin"; return }
         onlineSearching = true
-        let title = draft.name.ifBlank(named(c).display())
+        onlineStatus = "Aranıyor: \(Self.describe(parsed))…"
         Task {
-            onlineSubs = await OnlineSubtitles(http).search(title, lang: lang, limit: 15)
+            var found: [SubtitleTrack] = []
+            for l in list.isEmpty ? ["tr"] : list {
+                found = await OnlineSubtitles(http).search(query, lang: l, limit: 20)
+                if !found.isEmpty { break }
+            }
+            onlineSubs = found
             onlineSearching = false
-            if onlineSubs.isEmpty { message = "İnternette altyazı bulunamadı" }
+            if found.isEmpty {
+                onlineStatus = "\(Self.describe(parsed)) için \(list.map { SubtitleLang.langName($0) }.joined(separator: " / ")) altyazı bulunamadı. Adı kısaltıp yeniden deneyin."
+            } else {
+                onlineStatus = "\(found.count) altyazı bulundu"
+                if draft.subtitleUrl == nil { draft.subtitleUrl = found[0].url }
+            }
         }
+    }
+
+    static func describe(_ q: OnlineSubtitles.Query) -> String {
+        var s = q.title
+        if let e = q.episode { s += " S" + pad2(q.season ?? 1) + "E" + pad2(e) }
+        if let y = q.year { s += " (\(y))" }
+        return s
     }
 
     /// "En hızlı kaynak": birkaç saniyelik deneme indirmesiyle hız ölçülür, en hızlı seçilir.
@@ -405,6 +443,9 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
 
     private func onJobFinished(_ j: JobRecord) {
         refreshLibrary()
+        if j.mimeType?.hasPrefix("video") ?? true, let p = j.savedPath, let it = library.first(where: { $0.relative == p }) {
+            if settings.value.autoPlayWhenDone && playing == nil { playing = it } else { readyToPlay = it }
+        }
         let mode = settings.value.nextEpisode
         guard mode != .Off, let page = j.pageUrl, NetworkMonitor.shared.connected, let next = Episodes.next(page, page == address ? pageLinks : []) else { return }
         if coordinator.jobs.contains(where: { $0.pageUrl == next.url }) { return }

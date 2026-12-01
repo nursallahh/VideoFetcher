@@ -190,7 +190,7 @@ public final class URLSessionFetcher: NSObject, HttpFetcher, URLSessionDataDeleg
         private var readCont: CheckedContinuation<Data?, Error>?
         private var readMax = Int.max
         private var suspended = false
-        private static let highWater = 4 << 20
+        private static let highWater = 16 << 20
 
         init(task: URLSessionDataTask) { self.task = task }
 
@@ -258,7 +258,7 @@ public final class URLSessionFetcher: NSObject, HttpFetcher, URLSessionDataDeleg
                         var d = chunks.removeFirst()
                         if d.count > max { chunks.insert(d.subdata(in: max..<d.count), at: 0); d = d.subdata(in: 0..<max) }
                         buffered -= d.count
-                        if suspended && buffered < StreamState.highWater / 2 { suspended = false; task.resume() }
+                        if suspended && buffered < StreamState.highWater / 4 { suspended = false; task.resume() }
                         lock.unlock(); c.resume(returning: d); return
                     }
                     if finished { let f = failure; lock.unlock(); if let f { c.resume(throwing: f) } else { c.resume(returning: nil) }; return }

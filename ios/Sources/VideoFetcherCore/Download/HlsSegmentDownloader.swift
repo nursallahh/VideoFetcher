@@ -13,8 +13,10 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
     let retryDelayMs: Int64
     let stallMs: Int64
 
-    public init(_ http: HttpFetcher, retryDelayMs: Int64 = 400, stallMs: Int64 = 8_000) {
-        self.http = http; self.retryDelayMs = retryDelayMs; self.stallMs = stallMs
+    let maxChannels: Int
+
+    public init(_ http: HttpFetcher, retryDelayMs: Int64 = 400, stallMs: Int64 = 8_000, maxChannels: Int = HlsSegmentDownloader.MAX_CHANNELS) {
+        self.http = http; self.retryDelayMs = retryDelayMs; self.stallMs = stallMs; self.maxChannels = max(4, maxChannels)
     }
 
     static func fileOf(_ dir: URL, _ seg: HlsSegment) -> URL { dir.appendingPathComponent("seg_" + padN(Int64(seg.index), 5) + ".seg") }
@@ -23,7 +25,7 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
                          initialChannels: Int = 32) async throws -> [URL] {
         if segments.isEmpty { throw DownloadError(.Unsupported, "HLS segment listesi boş.") }
         FileIO.mkdirs(workDir)
-        let gate = AdaptiveGate(initialChannels, min: 4, max: Self.MAX_CHANNELS)
+        let gate = AdaptiveGate(min(initialChannels, maxChannels), min: 4, max: maxChannels)
         let already = segments.filter { let f = Self.fileOf(workDir, $0); return FileIO.exists(f) && FileIO.size(f) > 0 }
         let completed = AtomicInt(already.count)
         let alreadyBytes = already.reduce(Int64(0)) { $0 + FileIO.size(Self.fileOf(workDir, $1)) }
@@ -37,6 +39,12 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
         stats?.mode.set("HLS"); stats?.segments.add(total)
         let watchdog = inflight.watchdog(stallMs: stallMs, stats: stats)
         defer { watchdog.cancel() }
+        let guardTask = inflight.progressGuard(bytes, gate, stats: stats) { secs in
+            shown.read { v in
+                listener?(DownloadProgress(.Downloading, Double(completed.value) / Double(total), v, nil, "Sunucu \(secs) sn'dir veri göndermiyor · bağlantılar yenileniyor (\(gate.currentLimit))"))
+            }
+        }
+        defer { guardTask.cancel() }
         let skip = Set(already.map { $0.index })
         let onBytes: (Int64) -> Void = { n in
             let b = bytes.add(n)
@@ -107,10 +115,12 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
             try await gate.acquire()
             stats?.requests.increment(); stats?.peak(gate.activeCount.value)
             var key: Int? = nil
+            var opened = false
             do {
                 defer { if let key { inflight.remove(key) }; gate.release() }
                 let r = try await http.open(seg.url, headers: headers, method: "GET", range: seg.byteRange)
                 defer { r.close() }
+                opened = true
                 if r.code == 429 || r.code == 503 {
                     throttled = true; stats?.throttled.increment(); gate.reportThrottle(); throw httpError(r.code, seg.url)
                 } else if r.code == 401 || r.code == 403 {
@@ -149,10 +159,13 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
                 if let c = e.httpCode, c == 401 || c == 403, denialIsFatal() { throw e }
                 lastError = e
                 if e.httpCode == nil || e.kind == .Network || e.kind == .Timeout { netFailures += 1; stats?.netErrors.increment() }
+                // Yanıt bile gelmediyse sunucu bağlantı sayısını kaldıramıyor olabilir: yavaşla.
+                if !opened && e.httpCode == nil { gate.reportThrottle() }
             } catch {
                 FileIO.delete(part)
                 if Task.isCancelled { throw CancellationError() }
                 lastError = error; netFailures += 1; stats?.netErrors.increment()
+                if !opened { gate.reportThrottle() }
             }
             if netFailures > Self.MAX_ATTEMPTS {
                 throw DownloadError(.Network, "Bağlantı birkaç dakikadır kesik olduğu için indirme durdu. Tamamlanan parçalar korunuyor; bağlantı gelince kendiliğinden devam eder.", underlying: lastError)

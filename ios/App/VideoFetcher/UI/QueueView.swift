@@ -1,47 +1,118 @@
 import SwiftUI
 import VideoFetcherCore
 
-/// "Sıra" sekmesi (Android `DownloadsScreen`): duraklat, sürdür, yeniden dene, iptal, sıralama, toplam hız.
-struct QueueView: View {
+/// "Kurgu" (indirmeler, E-A3): toplam hız ve bitiş saati, en öndeki işin parça haritası, altında sıradaki ve biten işler.
+struct CutScreen: View {
     @EnvironmentObject var app: AppModel
     @ObservedObject var c = DownloadCoordinator.shared
     @ObservedObject var net = NetworkMonitor.shared
     @ObservedObject var settings = SettingsStore.shared
 
     var totalSpeed: Int64 { c.jobs.filter { $0.state == .Downloading }.reduce(0) { $0 + $1.speedBps } }
+    var lead: JobRecord? { c.jobs.first { JobRecord.RUNNING.contains($0.state) } ?? c.jobs.first { $0.state == .Paused || $0.state == .Queued } }
+    var finishAt: String? {
+        let left = c.jobs.filter { $0.isActive }.compactMap { $0.remainingSeconds }.max()
+        guard let left, left > 0, left < 86_400 * 2 else { return nil }
+        return Date().addingTimeInterval(left).formatted(date: .omitted, time: .shortened)
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    HStack {
-                        Label(net.connected ? (net.unmetered ? "Wi-Fi" : "Mobil veri") : "Bağlantı yok", systemImage: net.connected ? (net.unmetered ? "wifi" : "antenna.radiowaves.left.and.right") : "wifi.slash")
-                        Spacer()
-                        if totalSpeed > 0 { Text("\(Format.bytes(totalSpeed))/sn").monospacedDigit().foregroundStyle(.green) }
+                    VStack(alignment: .leading, spacing: 20) {
+                        ScreenTitle(text: "Kurgu") {
+                            VStack(alignment: .trailing, spacing: 2) {
+                                if totalSpeed > 0 { Text("\(Format.bytes(totalSpeed))/sn").font(VF.mono(16)).foregroundStyle(VF.amber) }
+                                if let f = finishAt { Text("hepsi \(f)'de biter").font(VF.body(12)).foregroundStyle(VF.ink3) }
+                                else if !net.connected { Text("Bağlantı yok").font(VF.body(12)).foregroundStyle(VF.red) }
+                            }
+                        }
+                        if c.jobs.contains(where: { JobRecord.RUNNING.contains($0.state) }) {
+                            Label("İndirme sürerken uygulamayı açık tutun: arka planda iOS indirmeyi durdurur.", systemImage: "iphone")
+                                .font(VF.body(12)).foregroundStyle(VF.ink3)
+                        }
+                        if let j = lead { LeadJob(j: j) }
+                        if c.jobs.isEmpty {
+                            Text("Henüz indirme yok. Tarayıcıda bir video açın; yakalanan video şeride düşünce İndir'e dokunun.")
+                                .font(VF.body(14)).foregroundStyle(VF.ink2)
+                        }
                     }
-                    Toggle("Yalnızca Wi-Fi", isOn: Binding(get: { settings.value.wifiOnly }, set: { v in settings.update { $0.wifiOnly = v }; c.kick() }))
+                    .padding(.vertical, 8)
                 }
-                let active = c.jobs.filter { $0.state != .Done }
-                let done = c.jobs.filter { $0.state == .Done }
-                if c.jobs.isEmpty {
-                    Section { Text("Sıra boş. Bul sekmesinde bir video bulup İndir'e dokunun.").foregroundStyle(.secondary) }
+                .listRowBackground(VF.bg).listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+
+                let rest = c.jobs.filter { $0.id != lead?.id && $0.state != .Done }
+                if !rest.isEmpty {
+                    Section { ForEach(rest) { j in JobRow(j: j) } }
+                        .listRowBackground(VF.bg).listRowSeparatorTint(VF.hairline)
                 }
-                if !active.isEmpty {
-                    Section("İndirilenler") { ForEach(active) { j in JobRow(j: j) } }
-                }
+                let done = c.jobs.filter { $0.state == .Done && $0.id != lead?.id }
                 if !done.isEmpty {
-                    Section("Bitenler") { ForEach(Array(done.reversed())) { j in JobRow(j: j) } }
+                    Section { ForEach(Array(done.reversed())) { j in JobRow(j: j) } } header: { Text("Bitenler").font(VF.body(12)).foregroundStyle(VF.ink3) }
+                        .listRowBackground(VF.bg).listRowSeparatorTint(VF.hairline)
                 }
             }
-            .navigationTitle("Sıra")
-            .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden).background(VF.bg)
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .top) {
+                HStack(spacing: 4) {
+                    Spacer()
+                    Toggle(isOn: Binding(get: { settings.value.wifiOnly }, set: { v in settings.update { $0.wifiOnly = v }; c.kick() })) {
+                        Text("Yalnızca Wi-Fi").font(VF.body(12)).foregroundStyle(VF.ink3)
+                    }.toggleStyle(.switch).tint(VF.red).fixedSize()
                     Menu {
                         Button { c.pauseAll() } label: { Label("Tümünü duraklat", systemImage: "pause") }
                         Button { c.resumeAll() } label: { Label("Tümünü sürdür", systemImage: "play") }
                         Button(role: .destructive) { c.clearFinished() } label: { Label("Bitenleri temizle", systemImage: "trash") }
-                    } label: { Image(systemName: "ellipsis.circle") }
+                    } label: { Image(systemName: "ellipsis").font(.system(size: 17)).foregroundStyle(VF.ink2).frame(width: 44, height: 44) }
+                    .accessibilityLabel("Diğer")
                 }
+                .padding(.horizontal, 12).background(VF.bg)
+            }
+        }
+    }
+}
+
+/// En öndeki iş: dar başlık, kalan süre, parça haritası (film şeridi arasında), boyut · hız · bağlantı, Duraklat / İptal.
+struct LeadJob: View {
+    @EnvironmentObject var app: AppModel
+    @ObservedObject var c = DownloadCoordinator.shared
+    let j: JobRecord
+
+    var connections: String? {
+        guard let r = j.message.range(of: #"(\d+) bağlantı"#, options: .regularExpression) else { return nil }
+        return String(j.message[r]).replacingOccurrences(of: " bağlantı", with: " bağ.")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(j.title).font(VF.display(24)).foregroundStyle(VF.ink).lineLimit(2)
+                Spacer()
+                if let r = j.remainingSeconds { Text(Clock.format(r)).font(VF.mono(12)).foregroundStyle(VF.ink2) }
+            }
+            FilmStrip {
+                CellMap(fraction: j.fraction ?? 0, active: j.state == .Downloading).padding(.horizontal, 20)
+            }
+            .padding(.horizontal, -20)
+            HStack(spacing: 16) {
+                if j.downloadedBytes > 0 { Text(Format.bytes(j.downloadedBytes) + (j.totalBytes.map { " / " + Format.bytes($0) } ?? "")) }
+                if j.speedBps > 0 && j.state == .Downloading { Text("\(Format.bytes(j.speedBps))/sn").foregroundStyle(VF.amber) }
+                if let cn = connections { Text(cn) }
+            }
+            .font(VF.mono(12)).foregroundStyle(VF.ink2)
+            Text(j.message.ifBlank(j.statusText)).font(VF.body(12)).foregroundStyle(j.statusColor).lineLimit(2)
+            if let e = j.error { Text(e).font(VF.body(12)).foregroundStyle(VF.red) }
+            HStack(spacing: 8) {
+                if j.isActive {
+                    Button { c.pause(j.id) } label: { Label("Duraklat", systemImage: "pause.fill").frame(maxWidth: .infinity) }.buttonStyle(SecondaryButtonStyle())
+                } else if j.state == .Paused || j.state == .Failed {
+                    Button { c.resume(j.id) } label: { Label(j.state == .Failed ? "Yeniden dene" : "Sürdür", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(SecondaryButtonStyle())
+                }
+                Button { c.cancel(j.id) } label: { Text("İptal").frame(maxWidth: .infinity) }.buttonStyle(SecondaryButtonStyle())
             }
         }
     }
@@ -53,61 +124,45 @@ struct JobRow: View {
     let j: JobRecord
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(j.title).font(.subheadline.bold()).lineLimit(2)
-                    Text(j.qualityLabel).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                stateIcon
-            }
-            if j.isActive || j.state == .Paused {
-                if let f = j.fraction { ProgressView(value: f) } else if JobRecord.RUNNING.contains(j.state) { ProgressView().progressViewStyle(.linear) }
-                HStack {
-                    Text(j.message).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    Spacer()
-                    Text(j.progressText).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(j.title).font(VF.body(15)).foregroundStyle(VF.ink).lineLimit(2)
+                Text(j.statusText).font(VF.mono(11)).foregroundStyle(j.statusColor).lineLimit(1)
+                if let e = j.error, j.state == .Failed { Text(e).font(VF.body(12)).foregroundStyle(VF.ink3).lineLimit(2) }
+                if j.state == .Done, let loc = j.savedLocation { Text(loc).font(VF.mono(10)).foregroundStyle(VF.ink3).lineLimit(1) }
+                if let nb = j.notBeforeMs, j.state == .Queued, nb > wallMs() {
+                    Text("Başlama: " + Date(timeIntervalSince1970: Double(nb) / 1000).formatted(date: .omitted, time: .shortened)).font(VF.mono(10)).foregroundStyle(VF.ink3)
                 }
             }
-            if let e = j.error { Text(e).font(.caption).foregroundStyle(.red) }
-            if j.state == .Done {
-                if let loc = j.savedLocation { Text(loc).font(.caption).foregroundStyle(.secondary) }
-                ForEach(j.warnings, id: \.self) { w in Text(w).font(.caption).foregroundStyle(.secondary) }
-            }
-            if let nb = j.notBeforeMs, j.state == .Queued, nb > wallMs() {
-                Label("Başlama: " + Date(timeIntervalSince1970: Double(nb) / 1000).formatted(date: .omitted, time: .shortened), systemImage: "clock").font(.caption)
+            Spacer()
+            Text(Format.bytes(j.totalBytes ?? (j.downloadedBytes > 0 ? j.downloadedBytes : nil))).font(VF.mono(11)).foregroundStyle(VF.ink3)
+            if j.state == .Failed || j.state == .Paused {
+                Button { c.resume(j.id) } label: { Image(systemName: "arrow.clockwise").foregroundStyle(VF.ink2).frame(width: 36, height: 36) }
+                    .buttonStyle(.plain).accessibilityLabel(j.state == .Failed ? "Yeniden dene" : "Sürdür")
+            } else if j.state == .Done {
+                Image(systemName: "play.fill").foregroundStyle(VF.red).frame(width: 36, height: 36)
             }
         }
-        .padding(.vertical, 4)
+        .frame(minHeight: 56)
+        .contentShape(Rectangle())
         .swipeActions(edge: .trailing) {
             if j.isActive || j.state == .Paused { Button(role: .destructive) { c.cancel(j.id) } label: { Label("İptal", systemImage: "xmark") } }
             else { Button(role: .destructive) { c.remove(j.id) } label: { Label("Kaldır", systemImage: "trash") } }
         }
         .swipeActions(edge: .leading) {
-            if j.isActive { Button { c.pause(j.id) } label: { Label("Duraklat", systemImage: "pause") }.tint(.orange) }
-            if j.state == .Paused || j.state == .Failed { Button { c.resume(j.id) } label: { Label(j.state == .Failed ? "Yeniden dene" : "Sürdür", systemImage: "play") }.tint(.green) }
+            if j.isActive { Button { c.pause(j.id) } label: { Label("Duraklat", systemImage: "pause") }.tint(VF.amber) }
+            if j.state == .Paused || j.state == .Failed { Button { c.resume(j.id) } label: { Label(j.state == .Failed ? "Yeniden dene" : "Sürdür", systemImage: "play") }.tint(VF.redFill) }
         }
         .contextMenu {
             Button { c.move(j.id, -1) } label: { Label("Yukarı taşı", systemImage: "arrow.up") }
             Button { c.move(j.id, 1) } label: { Label("Aşağı taşı", systemImage: "arrow.down") }
-            if j.state == .Done, let p = j.savedPath {
-                Button { if let it = app.library.first(where: { $0.relative == p }) { app.playing = it } else { app.refreshLibrary() } } label: { Label("Oynat", systemImage: "play.rectangle") }
-            }
+            if j.state == .Done { Button { play() } label: { Label("Oynat", systemImage: "play.rectangle") } }
         }
-        .onTapGesture {
-            if j.state == .Done, let p = j.savedPath, let it = app.library.first(where: { $0.relative == p }) { app.playing = it }
-        }
+        .onTapGesture { if j.state == .Done { play() } }
     }
 
-    @ViewBuilder var stateIcon: some View {
-        switch j.state {
-        case .Done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-        case .Failed: Button { c.resume(j.id) } label: { Image(systemName: "arrow.clockwise.circle.fill").foregroundStyle(.red) }.buttonStyle(.plain)
-        case .Paused: Button { c.resume(j.id) } label: { Image(systemName: "play.circle.fill") }.buttonStyle(.plain)
-        case .Cancelled: Image(systemName: "xmark.circle").foregroundStyle(.secondary)
-        case .Queued: Image(systemName: "clock").foregroundStyle(.secondary)
-        default: Button { c.pause(j.id) } label: { Image(systemName: "pause.circle.fill") }.buttonStyle(.plain)
-        }
+    private func play() {
+        guard let p = j.savedPath else { return }
+        if let it = app.library.first(where: { $0.relative == p }) { app.playing = it } else { app.refreshLibrary() }
     }
 }

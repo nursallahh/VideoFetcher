@@ -169,6 +169,8 @@ public struct AppSettings: Codable, Equatable, Sendable, KtCopy {
     public var autoSkipIntro = false
     public var volumeGuard = true
     public var rememberSiteVolume = true
+    /// İndirme bitince oynatıcıya kendiliğinden geç (kapalıyken "Hazır · Oynat" çubuğu çıkar).
+    public var autoPlayWhenDone = false
 
     public init() {}
 
@@ -188,6 +190,7 @@ public struct AppSettings: Codable, Equatable, Sendable, KtCopy {
         seriesFolders = v(.seriesFolders, d.seriesFolders); clipboardWatch = v(.clipboardWatch, d.clipboardWatch)
         subdlKey = v(.subdlKey, d.subdlKey); wyzieKey = v(.wyzieKey, d.wyzieKey); autoSkipIntro = v(.autoSkipIntro, d.autoSkipIntro)
         volumeGuard = v(.volumeGuard, d.volumeGuard); rememberSiteVolume = v(.rememberSiteVolume, d.rememberSiteVolume)
+        autoPlayWhenDone = v(.autoPlayWhenDone, d.autoPlayWhenDone)
     }
 
     public func encode() -> Data { (try? JSONEncoder().encode(self)) ?? Data() }

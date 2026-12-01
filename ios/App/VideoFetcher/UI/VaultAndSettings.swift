@@ -40,6 +40,8 @@ struct VaultView: View {
                     .overlay { if busy { ProgressView("Açılıyor…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
                 }
             }
+            .background(VF.bg)
+            .scrollContentBackground(.hidden)
             .navigationTitle("Kasa")
         }
     }
@@ -58,6 +60,7 @@ struct VaultView: View {
 struct SettingsView: View {
     @ObservedObject var s = SettingsStore.shared
     @EnvironmentObject var app: AppModel
+    @State private var showVault = false
 
     func bind<T>(_ kp: WritableKeyPath<AppSettings, T>) -> Binding<T> {
         Binding(get: { s.value[keyPath: kp] }, set: { v in s.update { $0[keyPath: kp] = v } })
@@ -66,6 +69,15 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Button { showVault = true } label: {
+                        HStack {
+                            Label("Şifreli kasa", systemImage: "lock.shield").foregroundStyle(VF.ink)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(VF.ink3)
+                        }
+                    }
+                }
                 Section("Kalite") {
                     Picker("Wi-Fi'da", selection: bind(\.preset)) { ForEach(QualityPreset.allCases, id: \.self) { Text($0.label).tag($0) } }
                     Picker("Mobil veride", selection: bind(\.mobilePreset)) { ForEach(QualityPreset.allCases, id: \.self) { Text($0.label).tag($0) } }
@@ -78,7 +90,7 @@ struct SettingsView: View {
                     }
                     Toggle("Ağ gelince otomatik yeniden dene", isOn: bind(\.autoRetryOnNetwork))
                     Picker("Sonraki bölüm", selection: bind(\.nextEpisode)) { ForEach(NextEpisodeMode.allCases, id: \.self) { Text($0.label).tag($0) } }
-                } header: { Text("İndirme") } footer: { Text("iOS uygulamaları arka planda yalnızca kısa süre çalıştırır: uzun indirmeler uygulama açıkken sürer, kapanınca kaldığı yerden devam eder.") }
+                } header: { Text("İndirme") } footer: { Text("İndirme tam hızda yalnızca uygulama öndeyken sürer: indirme boyunca ekran kararmaz. Arka plana alınırsa iOS indirmeyi yaklaşık 30 sn içinde durdurur, uygulama açılınca kaldığı yerden devam eder.") }
                 Section("Kayıt") {
                     TextField("Dosya adı şablonu", text: bind(\.fileNameTemplate)).textInputAutocapitalization(.never)
                     Text("Alanlar: {başlık} {kalite} {tarih} {saat} {site}").font(.caption).foregroundStyle(.secondary)
@@ -94,6 +106,7 @@ struct SettingsView: View {
                     TextField("Wyzie Subs anahtarı (isteğe bağlı)", text: bind(\.wyzieKey)).textInputAutocapitalization(.never).autocorrectionDisabled()
                 } header: { Text("Altyazı") } footer: { Text("Anahtarlar yalnızca bu cihazda saklanır; uygulamaya gömülü anahtar yoktur.") }
                 Section("Oynatıcı") {
+                    Toggle("İndirme bitince oynatıcıyı aç", isOn: bind(\.autoPlayWhenDone))
                     Toggle("Girişi sormadan atla", isOn: bind(\.autoSkipIntro))
                     Toggle("Ses koruması (yüksek seste kıs)", isOn: bind(\.volumeGuard))
                     Toggle("Sitelerdeki ses düzeyini hatırla", isOn: bind(\.rememberSiteVolume))
@@ -108,7 +121,10 @@ struct SettingsView: View {
                     Text("DRM ile korunan içerik indirilemez. Yalnızca indirme hakkınız olan içerikleri indirin.").font(.caption).foregroundStyle(.secondary)
                 }
             }
+            .vfListStyle()
+            .tint(VF.red)
             .navigationTitle("Ayarlar")
+            .sheet(isPresented: $showVault) { VaultView().preferredColorScheme(.dark) }
         }
     }
 }

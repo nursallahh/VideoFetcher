@@ -69,6 +69,7 @@ final class NetworkMonitor: ObservableObject, @unchecked Sendable {
     private init() {
         let base = URLSessionFetcher()
         http = ThrottledFetcher(base, Self.limiter)
+        // Hız önceliklidir: Android'deki üst sınırlar (doğrudan dosya 128, HLS 96 bağlantı) aynen kullanılır.
         pipeline = DownloadPipeline(http: http, remuxer: IOSRemuxer(), processor: IOSVideoProcessor(), embedded: IOSEmbeddedSubtitles(), speech: IOSSpeechProbe())
         queue = StateFile.read("queue.json").map { DownloadQueue.decode($0) } ?? DownloadQueue()
         queue.restoreAfterRestart()
@@ -172,6 +173,8 @@ final class NetworkMonitor: ObservableObject, @unchecked Sendable {
     /// Uygulama arka plana geçince çalışan işler için iOS'tan ek süre istenir; süre biterse işler duraklatılır (parçalar korunur).
     private func updateBackgroundTask() {
         let busy = !running.isEmpty
+        // İndirme sürerken ekran kararmaz: iOS arka planda indirmeyi kısa sürede durdurduğu için uygulama önde kalmalı.
+        UIApplication.shared.isIdleTimerDisabled = busy
         if busy && bgTask == .invalid {
             bgTask = UIApplication.shared.beginBackgroundTask(withName: "VideoFetcher indirme") { [weak self] in
                 Task { @MainActor in self?.expireBackground() }

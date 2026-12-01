@@ -1,0 +1,370 @@
+import SwiftUI
+import VideoFetcherCore
+
+/// "Tarayıcı": adres çubuğu, altında yatay film şeridi (yakalanan videolar ve inenler kare kare), sayfa.
+/// Şeritteki "İndir" doğrudan indirmeyi başlatır; karta dokunmak indirme seçeneklerini açar.
+struct BrowserScreen: View {
+    @EnvironmentObject var app: AppModel
+    @ObservedObject var browser = AppModel.shared.browser
+    @ObservedObject var coordinator = DownloadCoordinator.shared
+    @FocusState private var addressFocused: Bool
+
+    /// Şeritte gösterilen işler: çalışanlar, sıradakiler ve son 10 dakikada bitenler.
+    var stripJobs: [JobRecord] {
+        let recent = wallMs() - 10 * 60_000
+        return coordinator.jobs.filter { j in
+            j.isActive || j.state == .Paused || (j.state == .Failed) || (j.state == .Done && j.createdAtMs > recent)
+        }
+    }
+    var queuedUrls: Set<String> { Set(coordinator.jobs.filter { $0.state != .Done && $0.state != .Cancelled }.map { $0.candidate.url }) }
+    var showStrip: Bool { app.hasResults || app.protectedSystem != nil || !stripJobs.isEmpty || !app.episodes.isEmpty }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            addressBar
+            if browser.loading { ProgressView(value: browser.progress).progressViewStyle(.linear).tint(VF.red).frame(height: 2) }
+            if showStrip { strip }
+            ZStack {
+                if app.browserVisible { WebViewHost(controller: browser) }
+                else { StartPage() }
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .background(VF.bg)
+        .sheet(item: $app.findSheet) { s in
+            switch s {
+            case .results: ResultsSheet()
+            case .options: OptionsScreen()
+            case .tabs: TabsSheet()
+            case .bookmarks: BookmarksSheet()
+            }
+        }
+    }
+
+    // MARK: Adres çubuğu
+
+    private var addressBar: some View {
+        HStack(spacing: 4) {
+            if app.browserVisible && browser.canGoBack {
+                IconButton(system: "chevron.left", label: "Geri") { browser.webView.goBack() }
+            }
+            HStack(spacing: 8) {
+                Image(systemName: app.analyzing ? "hourglass" : (app.address.hasPrefix("https") ? "lock" : "globe"))
+                    .font(.system(size: 13)).foregroundStyle(VF.ink3)
+                TextField("", text: $app.address, prompt: Text("Adres, video bağlantısı ya da arama").foregroundColor(VF.ink3))
+                    .font(VF.body(15)).foregroundStyle(VF.ink)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.webSearch)
+                    .focused($addressFocused).submitLabel(.go).onSubmit { app.scan() }
+                if !app.address.isEmpty && addressFocused {
+                    Button { app.address = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(VF.ink3) }.accessibilityLabel("Temizle")
+                } else if !app.all.isEmpty {
+                    Text("\(app.all.count)").font(VF.mono(11)).foregroundStyle(VF.ink3).accessibilityLabel("\(app.all.count) video yakalandı")
+                }
+            }
+            .padding(.horizontal, 12).frame(height: 40)
+            .background(VF.surface, in: RoundedRectangle(cornerRadius: 6))
+            Button { app.findSheet = .tabs } label: {
+                Text("\(max(1, app.browserTabs.count))").font(VF.mono(11)).foregroundStyle(VF.ink2)
+                    .frame(width: 22, height: 22).overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(VF.ink2, lineWidth: 1.5))
+                    .frame(width: 44, height: 44)
+            }.buttonStyle(.plain).accessibilityLabel("\(app.browserTabs.count) sekme")
+            Menu {
+                Button { app.scan() } label: { Label("Tara", systemImage: "magnifyingglass") }
+                if app.browserVisible {
+                    Button { browser.reload() } label: { Label("Yenile", systemImage: "arrow.clockwise") }
+                    Button { app.toggleBookmark() } label: { Label("Yer imi ekle / çıkar", systemImage: "star") }
+                    Button { app.browserVisible = false } label: { Label("Başlangıç sayfası", systemImage: "house") }
+                }
+                Button { app.findSheet = .bookmarks } label: { Label("Yer imleri ve geçmiş", systemImage: "book") }
+                Button { app.checkClipboard() } label: { Label("Panodan yapıştır", systemImage: "doc.on.clipboard") }
+            } label: { Image(systemName: "ellipsis").font(.system(size: 17)).foregroundStyle(VF.ink2).frame(width: 40, height: 44) }
+            .accessibilityLabel("Diğer")
+        }
+        .padding(.leading, 12).padding(.trailing, 2).frame(height: 56)
+    }
+
+    // MARK: Film şeridi
+
+    private var strip: some View {
+        FilmStrip {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    if let p = app.protectedSystem {
+                        stripCard(width: 200, highlight: false) {
+                            Label("Korumalı içerik", systemImage: "lock.fill").font(VF.body(11)).foregroundStyle(VF.red)
+                            Text("\(p): indirilemez").font(VF.body(14)).foregroundStyle(VF.ink2)
+                        }
+                    }
+                    let names = Labels.qualities(app.all)
+                    ForEach(app.primary.filter { !queuedUrls.contains($0.url) }) { c in
+                        CaptureCard(c: c, quality: names[c.id] ?? Labels.quality(c))
+                    }
+                    ForEach(stripJobs) { j in JobCard(j: j) }
+                    if !app.other.isEmpty || !app.subtitles.isEmpty || app.primary.count > 1 || !app.episodes.isEmpty {
+                        Button { app.findSheet = .results } label: {
+                            stripCard(width: 112, highlight: false) {
+                                Text("Tümü").font(VF.body(11)).foregroundStyle(VF.ink3)
+                                Text("\(app.all.count) video").font(VF.body(14)).foregroundStyle(VF.ink)
+                                if !app.episodes.isEmpty { Text("\(app.episodes.count) bölüm").font(VF.mono(10)).foregroundStyle(VF.ink2) }
+                                if !app.subtitles.isEmpty { Text("\(app.subtitles.count) altyazı").font(VF.mono(10)).foregroundStyle(VF.ink2) }
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+            }
+        }
+    }
+
+    @ViewBuilder private func stripCard<C: View>(width: CGFloat, highlight: Bool, @ViewBuilder _ c: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 6) { c() }
+            .padding(12).frame(width: width, alignment: .topLeading).frame(minHeight: 112, alignment: .topLeading)
+            .background(VF.surface, in: RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(highlight ? VF.red : VF.hairline, lineWidth: highlight ? 1.5 : 1))
+    }
+}
+
+/// Yakalanan video karesi: kırmızı çerçeve, "İndir" hemen başlatır; karta dokunmak seçenekleri açar.
+struct CaptureCard: View {
+    @EnvironmentObject var app: AppModel
+    let c: MediaCandidate
+    let quality: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Circle().fill(VF.red).frame(width: 6, height: 6)
+                Text("Yakalandı").font(VF.body(11)).foregroundStyle(VF.red)
+                Spacer()
+                if c.durationSeconds > 0 { Text(Clock.format(c.durationSeconds)).font(VF.mono(10)).foregroundStyle(VF.ink3) }
+            }
+            Text(app.named(c).display()).font(VF.display(18)).foregroundStyle(VF.ink).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Text([quality, c.sizeBytes.map { Format.bytes($0) }].compactMap { $0 }.joined(separator: " · ")).font(VF.mono(10)).foregroundStyle(VF.ink2)
+            if let r = c.unsupportedReason {
+                Text(r).font(VF.body(11)).foregroundStyle(VF.amber).lineLimit(2)
+            } else {
+                Button { app.quickDownload(c.id) } label: { Label("İndir", systemImage: "arrow.down.to.line") }
+                    .buttonStyle(PrimaryButtonStyle(height: 36))
+            }
+        }
+        .padding(12).frame(width: 176, alignment: .topLeading)
+        .background(VF.surface, in: RoundedRectangle(cornerRadius: 4))
+        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(VF.red, lineWidth: 1.5))
+        .contentShape(Rectangle())
+        .onTapGesture { app.openOptions(c.id) }
+        .contextMenu {
+            Button { app.quickDownload(c.id) } label: { Label("Şimdi indir", systemImage: "arrow.down") }
+            Button { app.openOptions(c.id) } label: { Label("Seçenekler…", systemImage: "slider.horizontal.3") }
+            Button { UIPasteboard.general.string = c.url } label: { Label("Bağlantıyı kopyala", systemImage: "link") }
+        }
+    }
+}
+
+/// İnen/sıradaki iş karesi: amber ilerleme.
+struct JobCard: View {
+    @EnvironmentObject var app: AppModel
+    let j: JobRecord
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(j.state == .Downloading ? "İniyor" : j.statusText).font(VF.body(11)).foregroundStyle(j.statusColor).lineLimit(1)
+                Spacer()
+                if let f = j.fraction, j.isActive { Text("\(Int(f * 100))%").font(VF.mono(10)).foregroundStyle(VF.ink3) }
+            }
+            Text(j.title).font(VF.body(14)).foregroundStyle(j.state == .Queued ? VF.ink2 : VF.ink).lineLimit(2)
+            if j.isActive || j.state == .Paused {
+                ProgressView(value: j.fraction ?? 0).progressViewStyle(.linear).tint(VF.amber)
+                    .background(VF.raised).clipShape(Capsule()).frame(height: 4)
+            }
+            if j.speedBps > 0 && j.state == .Downloading {
+                Text("\(Format.bytes(j.speedBps))/sn" + (j.remainingSeconds.map { " · " + Clock.format($0) } ?? "")).font(VF.mono(10)).foregroundStyle(VF.ink3)
+            }
+        }
+        .padding(12).frame(width: 156, alignment: .topLeading).frame(minHeight: 112, alignment: .topLeading)
+        .background(VF.surface, in: RoundedRectangle(cornerRadius: 4))
+        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(VF.hairline))
+        .contentShape(Rectangle())
+        .onTapGesture { app.tab = .queue }
+    }
+}
+
+/// Yakalananların tamamı: diğer adaylar, sayfadaki altyazılar, bölümler, çoklu seçim.
+struct ResultsSheet: View {
+    @EnvironmentObject var app: AppModel
+    @Environment(\.dismiss) var dismiss
+    var body: some View {
+        let names = Labels.qualities(app.all)
+        NavigationStack {
+            List {
+                if !app.warnings.isEmpty {
+                    Section { ForEach(app.warnings, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").font(VF.body(13)).foregroundStyle(VF.amber) } }
+                }
+                Section {
+                    ForEach(app.primary) { c in CandidateRow(c: c, quality: names[c.id] ?? Labels.quality(c)) }
+                } header: {
+                    HStack {
+                        Text("Yakalanan videolar")
+                        Spacer()
+                        if app.all.filter({ !$0.audioOnly }).count >= 2 {
+                            Button(app.racing ? "Ölçülüyor…" : "En hızlı kaynak") { app.raceSources() }.font(VF.body(12)).disabled(app.racing)
+                        }
+                    }
+                }
+                if !app.other.isEmpty {
+                    Section("Diğer (kısa ya da reklam olabilir)") { ForEach(app.other) { c in CandidateRow(c: c, quality: names[c.id] ?? Labels.quality(c)) } }
+                }
+                if !app.episodes.isEmpty {
+                    Section("Bölümler") {
+                        Button { app.downloadEpisodes(app.episodes); dismiss() } label: { Label("Tüm bölümleri indir (\(app.episodes.count))", systemImage: "square.stack.3d.down.right") }
+                        ForEach(app.episodes, id: \.url) { e in Button(e.title) { app.downloadEpisodes([e]); dismiss() }.foregroundStyle(VF.ink) }
+                    }
+                }
+                if !app.subtitles.isEmpty {
+                    Section("Sayfadaki altyazılar") {
+                        ForEach(Array(app.subtitles.enumerated()), id: \.element.url) { i, t in Label(Labels.subtitle(t, i), systemImage: "captions.bubble").foregroundStyle(VF.ink2) }
+                    }
+                }
+                if app.selectedIds.count > 1 {
+                    Button { app.enqueueSelected(); dismiss() } label: { Label("Seçilenleri sıraya ekle (\(app.selectedIds.count))", systemImage: "text.badge.plus") }
+                }
+            }
+            .vfListStyle()
+            .navigationTitle("Yakalananlar").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Kapat") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+        .preferredColorScheme(.dark)
+    }
+}
+
+struct CandidateRow: View {
+    @EnvironmentObject var app: AppModel
+    let c: MediaCandidate
+    let quality: String
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { app.toggleSelected(c.id) } label: {
+                Image(systemName: app.selectedIds.contains(c.id) ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(VF.red)
+            }.buttonStyle(.plain).accessibilityLabel(app.selectedIds.contains(c.id) ? "Seçili" : "Seç")
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(quality).font(VF.display(20)).foregroundStyle(VF.ink)
+                    Text(Labels.format(c)).font(VF.mono(10)).foregroundStyle(VF.ink2).padding(.horizontal, 6).padding(.vertical, 2).background(VF.raised, in: Capsule())
+                    if let sp = app.sourceSpeeds[c.id] { Text("\(Format.bytes(sp))/sn").font(VF.mono(10)).foregroundStyle(VF.amber) }
+                }
+                Text([Format.duration(c.durationSeconds), c.sizeBytes.map { "≈ " + Format.bytes($0) }, Urls.hostOf(c.url)].compactMap { $0 }.filter { !$0.isBlank }.joined(separator: " · "))
+                    .font(VF.mono(11)).foregroundStyle(VF.ink3).lineLimit(1)
+                if let r = c.unsupportedReason { Text(r).font(VF.body(12)).foregroundStyle(VF.amber) }
+            }
+            Spacer()
+            Menu {
+                Button { app.quickDownload(c.id) } label: { Label("Şimdi indir", systemImage: "arrow.down") }
+                // Aynı sayfa yuvasında seçeneklere geçilir: liste kapanıp seçenekler açılır.
+                Button { app.openOptions(c.id) } label: { Label("Seçenekler…", systemImage: "slider.horizontal.3") }
+                Button { UIPasteboard.general.string = c.url } label: { Label("Bağlantıyı kopyala", systemImage: "link") }
+            } label: { Image(systemName: "arrow.down.circle.fill").font(.title2).foregroundStyle(VF.red) }
+            .disabled(c.unsupportedReason != nil).accessibilityLabel("İndir")
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { app.toggleSelected(c.id) }
+        .listRowBackground(VF.surface)
+    }
+}
+
+/// Başlangıç: kısa kullanım, yer imleri ve son ziyaretler.
+struct StartPage: View {
+    @EnvironmentObject var app: AppModel
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let e = app.error { Label(e, systemImage: "exclamationmark.circle").font(VF.body(14)).foregroundStyle(VF.red).card() }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Nasıl kullanılır").font(VF.display(26)).foregroundStyle(VF.ink)
+                    Text("1. Video sayfasının adresini yazın ya da Safari'de Paylaş → VideoFetcher'a dokunun.\n2. Videoyu oynatın; yakalanan video yukarıdaki şeride düşer.\n3. İndir'e dokunun. Dosyalar uygulamasında iPhone'umda › VideoFetcher klasörüne kaydedilir.")
+                        .font(VF.body(14)).foregroundStyle(VF.ink2)
+                }.card()
+                let bm = app.browserStore.bookmarks()
+                if !bm.isEmpty {
+                    Text("Yer imleri").font(VF.display(22)).foregroundStyle(VF.ink)
+                    ForEach(bm.prefix(8), id: \.url) { p in Button { app.openInBrowser(p.url) } label: { PageRow(p: p, icon: "star.fill") }.buttonStyle(.plain) }
+                }
+                let h = app.browserStore.history()
+                if !h.isEmpty {
+                    HStack { Text("Son ziyaretler").font(VF.display(22)).foregroundStyle(VF.ink); Spacer(); Button("Tümü") { app.findSheet = .bookmarks }.font(VF.body(14)) }
+                    ForEach(h.prefix(10), id: \.url) { p in Button { app.openInBrowser(p.url) } label: { PageRow(p: p, icon: "clock") }.buttonStyle(.plain) }
+                }
+            }.padding(16)
+        }
+        .background(VF.bg)
+    }
+}
+
+struct PageRow: View {
+    let p: PageRef
+    let icon: String
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).foregroundStyle(VF.ink3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(p.title.ifBlank(Urls.hostOf(p.url) ?? p.url)).font(VF.body(15)).lineLimit(1).foregroundStyle(VF.ink)
+                Text(Urls.hostOf(p.url) ?? "").font(VF.mono(11)).foregroundStyle(VF.ink3)
+            }
+            Spacer()
+        }.card()
+    }
+}
+
+struct TabsSheet: View {
+    @EnvironmentObject var app: AppModel
+    @Environment(\.dismiss) var dismiss
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(app.browserTabs) { t in
+                    Button { app.switchTab(t.id); dismiss() } label: {
+                        HStack {
+                            Image(systemName: t.id == app.activeTabId ? "checkmark.square.fill" : "square").foregroundStyle(VF.red)
+                            VStack(alignment: .leading) {
+                                Text(t.title.ifBlank("Yeni sekme")).lineLimit(1).foregroundStyle(VF.ink)
+                                Text(Urls.hostOf(t.url) ?? "").font(VF.mono(11)).foregroundStyle(VF.ink3)
+                            }
+                        }
+                    }
+                }.onDelete { idx in for i in idx { app.closeTab(app.browserTabs[i].id) } }
+            }
+            .vfListStyle()
+            .navigationTitle("Sekmeler").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) { Button { app.newTab(); dismiss() } label: { Image(systemName: "plus") }.accessibilityLabel("Yeni sekme") }
+                ToolbarItem(placement: .cancellationAction) { Button("Kapat") { dismiss() } }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+struct BookmarksSheet: View {
+    @EnvironmentObject var app: AppModel
+    @Environment(\.dismiss) var dismiss
+    @State private var mode = 0
+    var body: some View {
+        NavigationStack {
+            List {
+                Picker("", selection: $mode) { Text("Yer imleri").tag(0); Text("Geçmiş").tag(1) }.pickerStyle(.segmented)
+                let list = mode == 0 ? app.browserStore.bookmarks() : app.browserStore.history()
+                ForEach(list, id: \.url) { p in
+                    Button { app.openInBrowser(p.url); dismiss() } label: {
+                        VStack(alignment: .leading) {
+                            Text(p.title.ifBlank(p.url)).lineLimit(1).foregroundStyle(VF.ink)
+                            Text(p.url).font(VF.mono(11)).foregroundStyle(VF.ink3).lineLimit(1)
+                        }
+                    }
+                }
+                if mode == 1 && !list.isEmpty { Button("Geçmişi temizle", role: .destructive) { app.clearHistory() } }
+            }
+            .vfListStyle()
+            .navigationTitle(mode == 0 ? "Yer imleri" : "Geçmiş").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Kapat") { dismiss() } } }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
