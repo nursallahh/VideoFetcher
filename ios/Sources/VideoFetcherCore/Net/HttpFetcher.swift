@@ -188,28 +188,62 @@ public final class URLSessionFetcher: NSObject, HttpFetcher, FileFetching, URLSe
     private let connectTimeout: TimeInterval
     public static let defaultSessions = 24
 
+    /// HTTP/3 (QUIC) kullanma. Bir QUIC bağlantısı onlarca isteği tek UDP akışında taşır; bazı modem/operatörlerde bu akış
+    /// düşünce içindeki bütün istekler aynı anda "-1005 bağlantı koptu" ile ölüyor (Ayrıntılar'da topluca görülen hata).
+    /// Herkese açık bir "h3 kapalı" ayarı yok: URLSession sunucunun Alt-Svc başlığını görünce h3'e geçiyor. Bu yüzden
+    /// oturumlar geçici (ephemeral) açılır, h3 kullanan oturum hemen emekliye ayrılır ve yerine taze bir oturum açılır;
+    /// taze oturum ilk isteklerini yine TCP ile yapar.
+    public static var avoidHTTP3 = true
+    /// Bir oturuma verilecek en çok istek: Alt-Svc öğrenilmeden önce oturum yenilenir (el sıkışma maliyeti 1/N).
+    public static var requestsPerSession = 12
+
+    private var sessionUses: [Int] = []
+    private var retired = Set<ObjectIdentifier>()
+    private var queues: [OperationQueue] = []
+    private let maxPerHost: Int
+    private let readTimeout: TimeInterval
+
+    private func makeSession(_ i: Int) -> URLSession {
+        let cfg = Self.avoidHTTP3 ? URLSessionConfiguration.ephemeral : URLSessionConfiguration.default
+        cfg.httpMaximumConnectionsPerHost = maxPerHost
+        cfg.timeoutIntervalForRequest = readTimeout
+        cfg.timeoutIntervalForResource = 7 * 24 * 3600
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.urlCache = nil
+        cfg.httpCookieStorage = nil
+        cfg.httpShouldSetCookies = false
+        return URLSession(configuration: cfg, delegate: self, delegateQueue: queues[i])
+    }
+
     public init(userAgent: String = URLSessionFetcher.defaultUA, connectTimeout: TimeInterval = 15, readTimeout: TimeInterval = 30, maxPerHost: Int = 128,
                 sessions: Int = URLSessionFetcher.defaultSessions) {
         self.userAgent = userAgent
         self.connectTimeout = connectTimeout
+        self.maxPerHost = maxPerHost
+        self.readTimeout = readTimeout
         super.init()
-        for _ in 0..<max(1, sessions) {
-            let cfg = URLSessionConfiguration.default
-            cfg.httpMaximumConnectionsPerHost = maxPerHost
-            cfg.timeoutIntervalForRequest = readTimeout
-            cfg.timeoutIntervalForResource = 7 * 24 * 3600
-            cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-            cfg.urlCache = nil
-            cfg.httpCookieStorage = nil
-            cfg.httpShouldSetCookies = false
+        for i in 0..<max(1, sessions) {
             let q = OperationQueue(); q.maxConcurrentOperationCount = 1
-            self.sessions.append(URLSession(configuration: cfg, delegate: self, delegateQueue: q))
+            queues.append(q)
+            self.sessions.append(makeSession(i))
+            sessionUses.append(0)
         }
     }
 
     deinit { for s in sessions { s.invalidateAndCancel() } }
 
-    private func nextSession() -> URLSession { sessions[(rr.increment() & Int.max) % sessions.count] }
+    private func nextSession() -> URLSession {
+        let i = (rr.increment() & Int.max) % sessions.count
+        lock.lock(); defer { lock.unlock() }
+        var s = sessions[i]
+        if Self.avoidHTTP3 && (sessionUses[i] >= Self.requestsPerSession || retired.contains(ObjectIdentifier(s))) {
+            retired.remove(ObjectIdentifier(s))
+            s.finishTasksAndInvalidate()          // süren istekler biter, yeni istek yeni oturuma gider
+            s = makeSession(i); sessions[i] = s; sessionUses[i] = 0
+        }
+        sessionUses[i] += 1
+        return s
+    }
 
     private func track(_ task: URLSessionTask) {
         if let st = JobStats.current { lock.lock(); taskStats[ObjectIdentifier(task)] = st; lock.unlock() }
@@ -218,8 +252,12 @@ public final class URLSessionFetcher: NSObject, HttpFetcher, FileFetching, URLSe
     #if !canImport(FoundationNetworking)
     /// Hangi protokolle (h2, h3, http/1.1) indirildiği: Ayrıntılar'da gösterilir.
     public func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
-        lock.lock(); let st = taskStats.removeValue(forKey: ObjectIdentifier(task)); lock.unlock()
-        guard let st, let p = metrics.transactionMetrics.last?.networkProtocolName, !p.isBlank else { return }
+        let p = metrics.transactionMetrics.last?.networkProtocolName ?? ""
+        lock.lock()
+        let st = taskStats.removeValue(forKey: ObjectIdentifier(task))
+        if Self.avoidHTTP3 && p.hasPrefix("h3") { retired.insert(ObjectIdentifier(session)) }
+        lock.unlock()
+        guard let st, !p.isBlank else { return }
         st.protocols.withLock { $0[p, default: 0] += 1 }
     }
     #endif
@@ -317,6 +355,8 @@ public final class URLSessionFetcher: NSObject, HttpFetcher, FileFetching, URLSe
             case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
                 return DownloadError(.Network, "Sunucu bulunamadı. İnternet bağlantınızı kontrol edin.", underlying: e)
             case NSURLErrorNotConnectedToInternet: return DownloadError(.Network, "İnternet bağlantısı yok.", underlying: e)
+            case NSURLErrorNetworkConnectionLost:
+                return DownloadError(.Network, "Bağlantı yolda koptu (-1005); yeniden deneniyor.", underlying: e)
             default: break
             }
         }
