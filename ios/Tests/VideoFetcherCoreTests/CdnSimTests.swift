@@ -167,7 +167,11 @@ final class CdnSimTests: XCTestCase {
     /// (uygulama bu hatada videoyu sayfadan tazeler).
     func testSilentServerIsDetected() async throws {
         let cdn = Cdn(4 * 1024 * 1024); cdn.perConnBytesPerSec = 4 * 1024 * 1024
-        let segs = (0..<16).map { i in HlsSegment(index: i, url: cdn.url, durationSeconds: 4, byteRange: Int64(i * 262_144)...Int64((i + 1) * 262_144 - 1)) }
+        var segs: [HlsSegment] = []
+        for i in 0..<16 {
+            let lo = Int64(i) * 262_144, hi = Int64(i + 1) * 262_144 - 1
+            segs.append(HlsSegment(index: i, url: cdn.url, durationSeconds: 4, byteRange: lo...hi))
+        }
         cdn.hangOpen.set(true)
         let stats = JobStats()
         let t0 = nowMs()
