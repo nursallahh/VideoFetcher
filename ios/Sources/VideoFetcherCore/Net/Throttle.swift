@@ -30,7 +30,7 @@ public final class RateLimiter: @unchecked Sendable {
 }
 
 /// `inner` istemcisinin gövdelerini `limiter` üzerinden okur.
-public final class ThrottledFetcher: HttpFetcher {
+public final class ThrottledFetcher: HttpFetcher, FileFetching {
     private let inner: HttpFetcher
     private let limiter: RateLimiter
     public init(_ inner: HttpFetcher, _ limiter: RateLimiter) { self.inner = inner; self.limiter = limiter }
@@ -39,6 +39,15 @@ public final class ThrottledFetcher: HttpFetcher {
         let r = try await inner.open(url, headers: headers, method: method, range: range)
         guard let body = r.body else { return r }
         return HttpResponse(code: r.code, headers: r.headers, body: Throttled(body, limiter), finalUrl: r.finalUrl)
+    }
+
+    /// Sınır yokken iç istemcinin dosyaya indirme yolu kullanılır; sınır varken akıştan okunup sınırlanır.
+    public func fetchFile(_ url: String, headers: [String: String], range: ClosedRange<Int64>?, to dest: URL,
+                          abort: AbortHandle, progress: @escaping (Int64) -> Void) async throws -> FetchedFile {
+        if limiter.bytesPerSecond <= 0, let ff = inner as? FileFetching {
+            return try await ff.fetchFile(url, headers: headers, range: range, to: dest, abort: abort, progress: progress)
+        }
+        return try await streamToFile(url, headers: headers, range: range, to: dest, abort: abort, progress: progress)
     }
 
     final class Throttled: ByteSource {

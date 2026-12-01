@@ -13,9 +13,10 @@ public struct ProbeResult: Sendable {
 
 /// Takılma bekçisinin izlediği açık bağlantı.
 final class Inflight {
-    let resp: HttpResponse
+    let abort: () -> Void
     let lastByte: AtomicInt64
-    init(_ r: HttpResponse) { resp = r; lastByte = AtomicInt64(nowMs()) }
+    init(abort: @escaping () -> Void) { self.abort = abort; lastByte = AtomicInt64(nowMs()) }
+    convenience init(_ r: HttpResponse) { self.init(abort: { r.abort() }) }
 }
 
 /// Açık bağlantılar ve takılma bekçisi (8 sn veri gelmeyen bağlantıyı keser; parça kaldığı yerden sürer).
@@ -23,28 +24,43 @@ final class InflightSet: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [Int: Inflight] = [:]
     private var nextKey = 0
+    /// Genel bekçi art arda iki kez hiç veri alamadıysa: sunucu bu bağlantıyı artık beslemiyor (süresi dolmuş adres,
+    /// engelleme). İndiriciler yeniden denemeyi bırakıp `deadError` fırlatır; üst katman bağlantıyı sayfadan tazeler.
+    let dead = AtomicBool()
+    static let deadCode = 408
+    static func deadError(_ secs: Int64) -> DownloadError {
+        DownloadError(.Timeout, "Sunucu \(secs) sn'dir hiç veri göndermiyor; bağlantının süresi dolmuş ya da sunucu engelliyor olabilir.", httpCode: deadCode)
+    }
     func add(_ f: Inflight) -> Int { lock.lock(); defer { lock.unlock() }; nextKey += 1; items[nextKey] = f; return nextKey }
     func remove(_ k: Int) { lock.lock(); items.removeValue(forKey: k); lock.unlock() }
     func all() -> [Inflight] { lock.lock(); defer { lock.unlock() }; return Array(items.values) }
 
     /// Tüm indirme için genel bekçi: `bytes` hiç artmıyorsa (sunucu bağlantıları askıda tutuyor, yanıt vermiyor)
     /// önce kullanıcıya bildirilir (`onQuiet`), `resetMs` sonunda açık bağlantıların hepsi kesilip bağlantı sayısı yarıya indirilir.
-    func progressGuard(_ bytes: AtomicInt64, _ gate: AdaptiveGate, stats: JobStats?, noticeMs: Int64 = 12_000, resetMs: Int64 = 40_000,
-                       onQuiet: @escaping (Int64) -> Void) -> Task<Void, Never> {
+    func progressGuard(_ bytes: AtomicInt64, _ gate: AdaptiveGate, stats: JobStats?, noticeMs: Int64 = 12_000, resetMs: Int64 = 30_000,
+                       deadAfterResets: Int = 2, onQuiet: @escaping (Int64) -> Void) -> Task<Void, Never> {
         Task { [weak self] in
-            var last = bytes.value, lastAt = nowMs(), lastNotice: Int64 = 0
+            var last = bytes.value, lastAt = nowMs(), lastNotice: Int64 = 0, quietSince = nowMs(), resets = 0
             while !Task.isCancelled {
                 try? await sleepMs(1_000)
                 guard let self else { return }
                 let now = nowMs(), b = bytes.value
-                if b != last { last = b; lastAt = now; continue }
+                if b != last { last = b; lastAt = now; quietSince = now; resets = 0; continue }
                 let quiet = now - lastAt
-                if quiet >= noticeMs && now - lastNotice >= 4_000 { lastNotice = now; onQuiet(quiet / 1000) }
+                if now - quietSince >= noticeMs && now - lastNotice >= 3_000 { lastNotice = now; onQuiet((now - quietSince) / 1000) }
                 if quiet >= resetMs {
                     lastAt = now
+                    resets += 1
                     stats?.stalls.increment()
-                    gate.reportThrottle()
-                    for f in self.all() { f.resp.abort() }
+                    if resets > deadAfterResets {
+                        stats?.note("\((now - quietSince) / 1000) sn hiç veri yok: indirme durduruluyor, bağlantı tazelenecek")
+                        self.dead.set(true)
+                        for f in self.all() { f.abort() }
+                        return
+                    }
+                    stats?.note("\((now - quietSince) / 1000) sn veri yok: \(self.all().count) bağlantı kesilip yeniden açılıyor")
+                    gate.reportThrottle(); gate.reportThrottle()
+                    for f in self.all() { f.abort() }
                 }
             }
         }
@@ -57,7 +73,7 @@ final class InflightSet: @unchecked Sendable {
                 guard let self else { return }
                 let now = nowMs()
                 for f in self.all() where now - f.lastByte.value > stallMs {
-                    f.lastByte.set(now); stats?.stalls.increment(); f.resp.abort()
+                    f.lastByte.set(now); stats?.stalls.increment(); f.abort()
                 }
             }
         }
@@ -93,10 +109,12 @@ public final class RangeDownloader: @unchecked Sendable {
     let stallMs: Int64
 
     let maxChannels: Int
+    let quietResetMs: Int64
 
     public init(_ http: HttpFetcher, freeSpace: @escaping (URL) -> Int64 = FileIO.freeSpace, retryDelayMs: Int64 = 400, stallMs: Int64 = 8_000,
-                maxChannels: Int = RangeDownloader.MAX_CHANNELS) {
+                maxChannels: Int = RangeDownloader.MAX_CHANNELS, quietResetMs: Int64 = 30_000) {
         self.http = http; self.freeSpace = freeSpace; self.retryDelayMs = retryDelayMs; self.stallMs = stallMs; self.maxChannels = max(4, maxChannels)
+        self.quietResetMs = quietResetMs
     }
 
     public func probe(_ url: String, _ headers: [String: String]) async throws -> ProbeResult {
@@ -266,7 +284,7 @@ public final class RangeDownloader: @unchecked Sendable {
             shown.max(d) { v in listener?(DownloadProgress(.Downloading, Double(v) / Double(total), v, total, "\(gate.currentLimit) bağlantı")) }
         }
         let deferred = Locked<[(Piece, DownloadError)]>([])
-        let guardTask = inflight.progressGuard(done, gate, stats: stats) { secs in
+        let guardTask = inflight.progressGuard(done, gate, stats: stats, noticeMs: min(12_000, quietResetMs / 2), resetMs: quietResetMs) { secs in
             shown.read { v in listener?(DownloadProgress(.Downloading, Double(v) / Double(total), v, total, "Sunucu \(secs) sn'dir veri göndermiyor · bağlantılar yenileniyor (\(gate.currentLimit))")) }
         }
         defer { guardTask.cancel() }
@@ -286,7 +304,7 @@ public final class RangeDownloader: @unchecked Sendable {
         }
         func safeRun(_ pc: Piece) async throws {
             do { try await runPiece(pc) } catch let e as DownloadError {
-                if e.kind == .Storage { throw e }
+                if e.kind == .Storage || e.httpCode == InflightSet.deadCode { throw e }
                 deferred.withLock { $0.append((pc, e)) }
             }
         }
@@ -379,18 +397,29 @@ public final class RangeDownloader: @unchecked Sendable {
             let to = pc.end
             let url = urls.current
             let gotBefore = pc.got.value
+            if inflight.dead.value { throw InflightSet.deadError(60) }
             try await gate.acquire()
+            if inflight.dead.value { gate.release(); throw InflightSet.deadError(60) }
             stats?.requests.increment(); stats?.peak(gate.activeCount.value)
             var key: Int? = nil
             var opened = false
             do {
                 defer { if let key { inflight.remove(key) }; gate.release() }
-                let r = try await http.open(url, headers: headers, method: "GET", range: from...to)
+                // Bekçi isteğin başından izler: yanıt başlığı gelmeyen istek de takılmış sayılıp kesilir.
+                let handle = AbortHandle()
+                let watch = Inflight(abort: { handle.abort() })
+                key = inflight.add(watch)
+                let http = self.http
+                let opener = Task { try await http.open(url, headers: headers, method: "GET", range: from...to) }
+                handle.set { opener.cancel() }
+                let r: HttpResponse
+                do { r = try await withTaskCancellationHandler { try await opener.value } onCancel: { opener.cancel() } }
+                catch is CancellationError where !Task.isCancelled { throw DownloadError(.Timeout, "Sunucu yanıt başlığını göndermedi.") }
                 defer { r.close() }
+                handle.set { r.abort() }
+                watch.lastByte.set(nowMs())
                 opened = true
                 if r.code == 206 { deniedAtMin = 0 }
-                let watch = Inflight(r)
-                key = inflight.add(watch)
                 if [401, 403, 404, 410].contains(r.code) && urls.fallback() {
                     throw DownloadError(.Network, "Yönlendirilen adres reddetti; asıl adrese dönülüyor.")
                 } else if r.code == 429 || r.code == 503 {
@@ -431,6 +460,8 @@ public final class RangeDownloader: @unchecked Sendable {
             } catch let e as CancellationError { throw e
             } catch let e as RangeNotHonored { throw e
             } catch let e as DownloadError {
+                if inflight.dead.value { throw InflightSet.deadError(60) }
+                stats?.note("Parça \(pc.slot) @\(Format.bytes(from)): \(e.httpCode.map { "HTTP \($0) · " } ?? "")\(e.message.take(90))")
                 if e.kind == .NotFound || e.httpCode == 410 || e.httpCode == 416 { throw e }
                 if let c = e.httpCode, c == 401 || c == 403, denialIsFatal() { throw e }
                 if e.kind == .Storage { throw e }
@@ -439,6 +470,8 @@ public final class RangeDownloader: @unchecked Sendable {
                 if !opened && e.httpCode == nil { gate.reportThrottle() }
             } catch {
                 if Task.isCancelled { throw CancellationError() }
+                if inflight.dead.value { throw InflightSet.deadError(60) }
+                stats?.note("Parça \(pc.slot): \(String(describing: error).take(90))")
                 lastError = error; netFailures += 1; stats?.netErrors.increment()
                 if !opened { gate.reportThrottle() }
             }

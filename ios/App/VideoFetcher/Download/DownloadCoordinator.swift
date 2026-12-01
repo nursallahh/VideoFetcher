@@ -59,6 +59,8 @@ final class NetworkMonitor: ObservableObject, @unchecked Sendable {
     private var pausing = Set<String>()
     private var relinked = Set<String>()
     private var retries: [String: Int] = [:]
+    /// İş başına indirme ayrıntıları (Kurgu › Ayrıntılar).
+    private(set) var stats: [String: JobStats] = [:]
     private var timer: Task<Void, Never>?
     private var timerAt: Int64?
     private var bgTask: UIBackgroundTaskIdentifier = .invalid
@@ -226,6 +228,8 @@ final class NetworkMonitor: ObservableObject, @unchecked Sendable {
         let workDir = Paths.workDir(id)
         let gate = EmitGate()
         do {
+            let st = JobStats()
+            stats[id] = st
             let result = try await pipeline.run(job.candidate, workDir, { [weak self] p in
                 guard let speed = gate.shouldEmit(p) else { return }
                 Task { @MainActor in
@@ -238,7 +242,7 @@ final class NetworkMonitor: ObservableObject, @unchecked Sendable {
                     } }
                     self?.publish(persist: false)
                 }
-            }, job.options)
+            }, job.options, stats: st)
             queue.update(id) { $0.with { $0.state = .Saving; $0.fraction = nil; $0.message = "Kaydediliyor" } }
             publish(persist: true)
             let s = SettingsStore.shared.value
@@ -273,7 +277,7 @@ final class NetworkMonitor: ObservableObject, @unchecked Sendable {
             handleCancel(id, workDir)
         } catch let e as DownloadError {
             if Task.isCancelled { handleCancel(id, workDir); return }
-            let expired = e.kind == .NotFound || [401, 403, 410].contains(e.httpCode ?? 0)
+            let expired = e.kind == .NotFound || [401, 403, 408, 410].contains(e.httpCode ?? 0)
             if expired, let rl = relinker, job.pageUrl != nil, !relinked.contains(id) {
                 relinked.insert(id)
                 queue.update(id) { $0.with { $0.state = .Preparing; $0.message = "Bağlantının süresi dolmuş; sayfa yeniden açılıp video tazeleniyor…" } }

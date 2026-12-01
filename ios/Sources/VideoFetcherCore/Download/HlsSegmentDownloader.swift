@@ -14,9 +14,12 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
     let stallMs: Int64
 
     let maxChannels: Int
+    /// Hiç veri gelmeyen süre: bu kadar sonra bağlantılar yenilenir; üç kez üst üste olursa indirme 408 ile durur.
+    let quietResetMs: Int64
 
-    public init(_ http: HttpFetcher, retryDelayMs: Int64 = 400, stallMs: Int64 = 8_000, maxChannels: Int = HlsSegmentDownloader.MAX_CHANNELS) {
-        self.http = http; self.retryDelayMs = retryDelayMs; self.stallMs = stallMs; self.maxChannels = max(4, maxChannels)
+    public init(_ http: HttpFetcher, retryDelayMs: Int64 = 400, stallMs: Int64 = 8_000, maxChannels: Int = HlsSegmentDownloader.MAX_CHANNELS,
+                quietResetMs: Int64 = 30_000) {
+        self.http = http; self.retryDelayMs = retryDelayMs; self.stallMs = stallMs; self.maxChannels = max(4, maxChannels); self.quietResetMs = quietResetMs
     }
 
     static func fileOf(_ dir: URL, _ seg: HlsSegment) -> URL { dir.appendingPathComponent("seg_" + padN(Int64(seg.index), 5) + ".seg") }
@@ -39,7 +42,7 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
         stats?.mode.set("HLS"); stats?.segments.add(total)
         let watchdog = inflight.watchdog(stallMs: stallMs, stats: stats)
         defer { watchdog.cancel() }
-        let guardTask = inflight.progressGuard(bytes, gate, stats: stats) { secs in
+        let guardTask = inflight.progressGuard(bytes, gate, stats: stats, noticeMs: min(12_000, quietResetMs / 2), resetMs: quietResetMs) { secs in
             shown.read { v in
                 listener?(DownloadProgress(.Downloading, Double(completed.value) / Double(total), v, nil, "Sunucu \(secs) sn'dir veri göndermiyor · bağlantılar yenileniyor (\(gate.currentLimit))"))
             }
@@ -66,7 +69,7 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
                 }
                 return nil
             } catch let e as DownloadError {
-                if e.kind == .Unsupported || e.kind == .Storage { throw e }
+                if e.kind == .Unsupported || e.kind == .Storage || e.httpCode == InflightSet.deadCode { throw e }
                 return e
             }
         }
@@ -101,7 +104,7 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
 
     /// Bir segmenti indirir; bağlantı izni her denemede ayrı alınır. true: hız sınırlamasıyla karşılaşıldı.
     private func fetchSegment(_ seg: HlsSegment, _ headers: [String: String], _ doneFile: URL, _ gate: AdaptiveGate, _ anyOk: AtomicBool,
-                              _ inflight: InflightSet, _ onBytes: (Int64) -> Void) async throws -> Bool {
+                              _ inflight: InflightSet, _ onBytes: @escaping (Int64) -> Void) async throws -> Bool {
         let part = URL(fileURLWithPath: doneFile.path.removingSuffix(".seg") + ".part")
         var lastError: Error? = nil
         var throttled = false
@@ -112,14 +115,22 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
         func denialIsFatal() -> Bool { deniedAtMin >= 6 || denied >= 30 || (!anyOk.value && denied >= 6 && gate.currentLimit <= 4) }
         while true {
             try Task.checkCancellation()
+            if inflight.dead.value { throw InflightSet.deadError(60) }
             try await gate.acquire()
+            if inflight.dead.value { gate.release(); throw InflightSet.deadError(60) }
             stats?.requests.increment(); stats?.peak(gate.activeCount.value)
             var key: Int? = nil
             var opened = false
             do {
                 defer { if let key { inflight.remove(key) }; gate.release() }
-                let r = try await http.open(seg.url, headers: headers, method: "GET", range: seg.byteRange)
-                defer { r.close() }
+                // Bekçi isteğin başından izler: yanıt başlığı bile gelmeyen bağlantı da kesilir.
+                let handle = AbortHandle()
+                let watch = Inflight(abort: { handle.abort() })
+                key = inflight.add(watch)
+                let r = try await http.download(seg.url, headers: headers, range: seg.byteRange, to: part, abort: handle) { n in
+                    watch.lastByte.set(nowMs())
+                    onBytes(n)
+                }
                 opened = true
                 if r.code == 429 || r.code == 503 {
                     throttled = true; stats?.throttled.increment(); gate.reportThrottle(); throw httpError(r.code, seg.url)
@@ -133,28 +144,15 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
                 }
                 if seg.byteRange != nil && r.code != 206 { throw DownloadError(.Unsupported, "Sunucu HLS bayt aralığı isteğini desteklemiyor.") }
                 deniedAtMin = 0
-                let watch = Inflight(r)
-                key = inflight.add(watch)
-                let expected = r.contentLength
-                var written: Int64 = 0
-                do {
-                    let out = try FileIO.openForWriting(part, truncate: true)
-                    defer { try? out.close() }
-                    guard let input = r.body else { throw DownloadError(.Network, "Boş segment yanıtı.") }
-                    while let d = try await input.read(max: RangeDownloader.BUFFER) {
-                        try Task.checkCancellation()
-                        try out.write(contentsOf: d); written += Int64(d.count)
-                        watch.lastByte.set(nowMs())
-                        onBytes(Int64(d.count))
-                    }
-                }
-                if written == 0 { throw DownloadError(.Network, "Segment boş indi.") }
-                if let expected, written != expected { throw DownloadError(.Network, "Segment yarıda kesildi.") }
+                if r.bytes == 0 { throw DownloadError(.Network, "Segment boş indi.") }
+                if let expected = r.contentLength, r.bytes != expected { throw DownloadError(.Network, "Segment yarıda kesildi (\(r.bytes) / \(expected) bayt).") }
                 if !FileIO.rename(part, doneFile) { throw DownloadError(.Storage, "Segment kaydedilemedi.") }
                 return throttled
             } catch let e as CancellationError { FileIO.delete(part); throw e
             } catch let e as DownloadError {
                 FileIO.delete(part)
+                if inflight.dead.value { throw InflightSet.deadError(60) }
+                stats?.note("Parça \(seg.index): \(e.httpCode.map { "HTTP \($0) · " } ?? "")\(e.message.take(90))")
                 if e.kind == .NotFound || e.kind == .Unsupported || e.kind == .Storage || e.httpCode == 410 { throw e }
                 if let c = e.httpCode, c == 401 || c == 403, denialIsFatal() { throw e }
                 lastError = e
@@ -164,6 +162,8 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
             } catch {
                 FileIO.delete(part)
                 if Task.isCancelled { throw CancellationError() }
+                if inflight.dead.value { throw InflightSet.deadError(60) }
+                stats?.note("Parça \(seg.index): \(String(describing: error).take(90))")
                 lastError = error; netFailures += 1; stats?.netErrors.increment()
                 if !opened { gate.reportThrottle() }
             }

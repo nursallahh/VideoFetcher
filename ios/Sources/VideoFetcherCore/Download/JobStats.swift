@@ -20,9 +20,26 @@ public final class JobStats: @unchecked Sendable {
     public let remuxMethod = Locked("")
     public let bytes = AtomicInt64()
 
+    /// Son olaylar (hata kodları, takılmalar, bağlantı yenilemeleri): "Ayrıntılar" ekranında gösterilir.
+    public let events = Locked<[String]>([])
+    private let t0 = nowMs()
+
     public init() {}
 
     public func peak(_ n: Int) { peakConnections.max(n) }
+
+    /// Olay ekler (en çok 80; aynı ileti üst üste gelirse sayılır).
+    public func note(_ s: String) {
+        let t = (nowMs() - t0) / 1000
+        let line = "\(t / 60):" + pad2(Int(t % 60)) + " " + s
+        events.withLock { e in
+            if let last = e.last, last.dropFirst(6).hasPrefix(s.prefix(40)) {
+                let n = (Int(last.substringAfterLast("×", "1")) ?? 1) + 1
+                e[e.count - 1] = line + " ×\(n)"
+            } else { e.append(line) }
+            if e.count > 80 { e.removeFirst(e.count - 80) }
+        }
+    }
 
     public func summary() -> String {
         let secs = Double(downloadMs.value) / 1000

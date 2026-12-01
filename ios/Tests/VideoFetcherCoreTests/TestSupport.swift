@@ -171,6 +171,8 @@ final class Cdn: HttpFetcher, @unchecked Sendable {
     let badCount = AtomicInt(0)
     var ignoreRangeUnderLoadProbability = 0.0
     var rotatingEtag = false
+    /// Bağlantıyı kabul edip hiç yanıt vermeyen sunucu (tarpit).
+    let hangOpen = AtomicBool()
     let active = AtomicInt()
     let peak = AtomicInt()
     let served = AtomicInt64()
@@ -200,6 +202,7 @@ final class Cdn: HttpFetcher, @unchecked Sendable {
         let etag = rotatingEtag ? "\"edge-\(Int(rand() * 3))\"" : "\"stable\""
         var rh: [String: String] = ["Accept-Ranges": "bytes", "ETag": etag, "Content-Type": "video/mp4"]
         if method == "HEAD" { rh["Content-Length"] = "\(size)"; return HttpResponse(code: 200, headers: rh, body: nil, finalUrl: url) }
+        if hangOpen.value { while true { try await sleepMs(50) } }
         let now = active.increment()
         peak.max(now)
         func done() { active.decrement() }

@@ -24,6 +24,8 @@ jobs:
         run: brew install ffmpeg || echo "ffmpeg kurulamadı; medya testleri atlanacak"
       - name: swift test
         working-directory: ios
+        env:
+          VF_NET_TESTS: "1"
         run: |
           set -o pipefail
           swift test -c release -Xswiftc -enable-testing 2>&1 | tee ../core-macos.log

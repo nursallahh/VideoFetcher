@@ -162,4 +162,33 @@ final class CdnSimTests: XCTestCase {
         print("CDN[etag-dönen] devamda yeniden çekilen ×\(f2(again))")
         XCTAssertLessThan(again, 0.8, "farklı ETag yüzünden baştan indirdi")
     }
+
+    /// Hiç veri göndermeyen sunucu: indirici sonsuza kadar beklemez; bağlantıları yeniler, sonra 408 ile durur
+    /// (uygulama bu hatada videoyu sayfadan tazeler).
+    func testSilentServerIsDetected() async throws {
+        let cdn = Cdn(4 * 1024 * 1024); cdn.perConnBytesPerSec = 4 * 1024 * 1024
+        let segs = (0..<16).map { i in HlsSegment(index: i, url: cdn.url, durationSeconds: 4, byteRange: Int64(i * 262_144)...Int64((i + 1) * 262_144 - 1)) }
+        cdn.hangOpen.set(true)
+        let stats = JobStats()
+        let t0 = nowMs()
+        do {
+            _ = try await JobStats.$current.withValue(stats) {
+                try await HlsSegmentDownloader(cdn, retryDelayMs: 50, stallMs: 600, quietResetMs: 1_000).download(segs, [:], work.appendingPathComponent("sessiz"), nil)
+            }
+            XCTFail("hata bekleniyordu")
+        } catch let e as DownloadError {
+            XCTAssertEqual(408, e.httpCode, e.message)
+        }
+        XCTAssertLessThan(nowMs() - t0, 20_000)
+        XCTAssertTrue(stats.events.get.contains { $0.contains("veri yok") }, "\(stats.events.get)")
+        // Aynısı doğrudan dosyada.
+        let t1 = nowMs()
+        do {
+            _ = try await RangeDownloader(cdn, retryDelayMs: 50, stallMs: 600, quietResetMs: 1_000).download(cdn.url, [:], work.appendingPathComponent("sessiz.mp4"), nil)
+            XCTFail("hata bekleniyordu")
+        } catch let e as DownloadError {
+            XCTAssertEqual(408, e.httpCode, e.message)
+        }
+        XCTAssertLessThan(nowMs() - t1, 20_000)
+    }
 }
