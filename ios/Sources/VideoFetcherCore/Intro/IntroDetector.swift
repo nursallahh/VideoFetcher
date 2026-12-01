@@ -283,9 +283,23 @@ public final class SkipSources: @unchecked Sendable {
     public init(_ http: HttpFetcher) { self.http = http }
     private let h = ["User-Agent": OnlineSubtitles.UA, "Accept": "application/json"]
 
+    /// Sıra: AniSkip (anime) → SkipDB → IntroDB. IMDb kimliği bir kez bulunur. İlk girişli sonuç döner;
+    /// yalnız jenerik bulan kaynak varsa diğerinin girişiyle birleştirilir.
     public func find(_ title: String, _ season: Int?, _ episode: Int, _ durationMs: Int64) async -> SkipInfo? {
-        if let a = await aniSkip(title, season, episode, durationMs) { return a }
-        return await skipDb(title, season ?? 1, episode, durationMs)
+        if let a = await aniSkip(title, season, episode, durationMs), a.hasIntro { return a }
+        guard let imdb = await OnlineSubtitles(http).imdbIds(OnlineSubtitles.Query(title: title, season: season ?? 1, episode: episode)).first else { return nil }
+        var best: SkipInfo? = nil
+        for src in [0, 1] {
+            let r = src == 0 ? await skipDb(imdb: imdb, season ?? 1, episode, durationMs) : await introDb(imdb: imdb, season ?? 1, episode)
+            guard let r else { continue }
+            if r.hasIntro {
+                var out = r
+                if !out.hasCredits, let c = best?.creditsStartMs { out.creditsStartMs = c; out.creditsEndMs = best?.creditsEndMs }
+                return out
+            }
+            if best == nil { best = r }
+        }
+        return best
     }
 
     public func aniSkip(_ title: String, _ season: Int?, _ episode: Int, _ durationMs: Int64) async -> SkipInfo? {
@@ -328,8 +342,12 @@ public final class SkipSources: @unchecked Sendable {
     }
 
     public func skipDb(_ title: String, _ season: Int, _ episode: Int, _ durationMs: Int64) async -> SkipInfo? {
-        guard let imdb = await OnlineSubtitles(http).imdbIds(OnlineSubtitles.Query(title: title, season: season, episode: episode)).first,
-              let m = jMap(await http.json("https://api.skipdb.tv/api/segments?imdb_id=\(imdb)&season=\(season)&episode=\(episode)&duration=\(durationMs / 1000)", h)),
+        guard let imdb = await OnlineSubtitles(http).imdbIds(OnlineSubtitles.Query(title: title, season: season, episode: episode)).first else { return nil }
+        return await skipDb(imdb: imdb, season, episode, durationMs)
+    }
+
+    public func skipDb(imdb: String, _ season: Int, _ episode: Int, _ durationMs: Int64) async -> SkipInfo? {
+        guard let m = jMap(await http.json("https://api.skipdb.tv/api/segments?imdb_id=\(imdb)&season=\(season)&episode=\(episode)&duration=\(durationMs / 1000)", h)),
               let seg = jMap(m["segments"]) else { return nil }
         func range(_ k: String) -> (Int64, Int64)? {
             guard let x = jMap(seg[k]), let s = jInt64(x["start_ms"]), let e = jInt64(x["end_ms"]), e > s else { return nil }
@@ -339,5 +357,36 @@ public final class SkipSources: @unchecked Sendable {
         if intro == nil && credits == nil { return nil }
         return SkipInfo(introStartMs: intro?.0, introEndMs: intro?.1, creditsStartMs: credits?.0, creditsEndMs: credits?.1,
                         recapStartMs: recap?.0, recapEndMs: recap?.1, source: "SkipDB")
+    }
+
+    /// IntroDB (introdb.app): anonim okuma; `GET /segments?imdb_id&season&episode`. Alanlar saniye (`start_sec`/`end_sec`)
+    /// ya da milisaniye (`start_ms`/`end_ms`) olabilir; giriş, özet ve bitiş (outro/credits) okunur.
+    public func introDb(imdb: String, _ season: Int, _ episode: Int) async -> SkipInfo? {
+        guard let m = jMap(await http.json("https://api.introdb.app/segments?imdb_id=\(imdb)&season=\(season)&episode=\(episode)", h)) else { return nil }
+        return Self.parseIntroDb(m)
+    }
+
+    static func parseIntroDb(_ m: [String: Any]) -> SkipInfo? {
+        let root = jMap(m["segments"]) ?? m
+        func ms(_ x: [String: Any], _ base: String) -> Int64? {
+            if let v = jInt64(x[base + "_ms"]) { return v }
+            if let v = jNum(x[base + "_sec"]) { return Int64(v * 1000) }
+            if let v = jNum(x[base]) { return Int64(v * 1000) }
+            return nil
+        }
+        func range(_ keys: [String]) -> (Int64, Int64)? {
+            for k in keys {
+                let any = root[k]
+                guard let x = jMap(any) ?? jList(any).compactMap({ jMap($0) }).first else { continue }
+                let s: Int64 = ms(x, "start") ?? 0
+                guard let e = ms(x, "end"), e > s else { continue }
+                return (s, e)
+            }
+            return nil
+        }
+        let intro = range(["intro", "opening"]), recap = range(["recap"]), credits = range(["outro", "credits", "ending"])
+        if intro == nil && credits == nil { return nil }
+        return SkipInfo(introStartMs: intro?.0, introEndMs: intro?.1, creditsStartMs: credits?.0, creditsEndMs: credits?.1,
+                        recapStartMs: recap?.0, recapEndMs: recap?.1, source: "IntroDB")
     }
 }

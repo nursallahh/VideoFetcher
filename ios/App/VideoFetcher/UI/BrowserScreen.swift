@@ -86,7 +86,7 @@ struct BrowserScreen: View {
     // MARK: Film şeridi
 
     private var strip: some View {
-        FilmStrip {
+        FilmStrip(vertical: 3) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     if let p = app.protectedSystem {
@@ -96,17 +96,17 @@ struct BrowserScreen: View {
                         }
                     }
                     let names = Labels.qualities(app.all)
-                    ForEach(app.primary.filter { !queuedUrls.contains($0.url) }) { c in
+                    ForEach(app.primary.filter { !queuedUrls.contains($0.url) }.sorted { (app.captureSeq[$0.id] ?? 0) > (app.captureSeq[$1.id] ?? 0) }) { c in
                         CaptureCard(c: c, quality: names[c.id] ?? Labels.quality(c))
                     }
                     ForEach(stripJobs) { j in JobCard(j: j) }
                     if !app.other.isEmpty || !app.subtitles.isEmpty || app.primary.count > 1 || !app.episodes.isEmpty {
                         Button { app.findSheet = .results } label: {
-                            stripCard(width: 112, highlight: false) {
+                            stripCard(width: 120, highlight: false) {
                                 Text("Tümü").font(VF.body(11)).foregroundStyle(VF.ink3)
                                 Text("\(app.all.count) video").font(VF.body(14)).foregroundStyle(VF.ink)
-                                if !app.episodes.isEmpty { Text("\(app.episodes.count) bölüm").font(VF.mono(10)).foregroundStyle(VF.ink2) }
-                                if !app.subtitles.isEmpty { Text("\(app.subtitles.count) altyazı").font(VF.mono(10)).foregroundStyle(VF.ink2) }
+                                Text([app.episodes.isEmpty ? nil : "\(app.episodes.count) bölüm", app.subtitles.isEmpty ? nil : "\(app.subtitles.count) altyazı"].compactMap { $0 }.joined(separator: " · "))
+                                    .font(VF.mono(10)).foregroundStyle(VF.ink2).lineLimit(1)
                             }
                         }.buttonStyle(.plain)
                     }
@@ -117,36 +117,40 @@ struct BrowserScreen: View {
     }
 
     @ViewBuilder private func stripCard<C: View>(width: CGFloat, highlight: Bool, @ViewBuilder _ c: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 6) { c() }
-            .padding(12).frame(width: width, alignment: .topLeading).frame(minHeight: 112, alignment: .topLeading)
+        VStack(alignment: .leading, spacing: 2) { c() }
+            .padding(.horizontal, 10).frame(width: width, height: 56, alignment: .leading)
             .background(VF.surface, in: RoundedRectangle(cornerRadius: 4))
             .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(highlight ? VF.red : VF.hairline, lineWidth: highlight ? 1.5 : 1))
     }
 }
 
-/// Yakalanan video karesi: kırmızı çerçeve, "İndir" hemen başlatır; karta dokunmak seçenekleri açar.
+/// Yakalanan video karesi (kompakt): kırmızı çerçeve, sağda İndir (hemen başlatır); karta dokunmak seçenekleri açar.
 struct CaptureCard: View {
     @EnvironmentObject var app: AppModel
     let c: MediaCandidate
     let quality: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Circle().fill(VF.red).frame(width: 6, height: 6)
-                Text("Yakalandı").font(VF.body(11)).foregroundStyle(VF.red)
-                Spacer()
-                if c.durationSeconds > 0 { Text(Clock.format(c.durationSeconds)).font(VF.mono(10)).foregroundStyle(VF.ink3) }
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Circle().fill(VF.red).frame(width: 5, height: 5)
+                    Text([quality, c.sizeBytes.map { Format.bytes($0) }, c.durationSeconds > 0 ? Clock.format(c.durationSeconds) : nil].compactMap { $0 }.joined(separator: " · "))
+                        .font(VF.mono(10)).foregroundStyle(VF.ink2).lineLimit(1)
+                }
+                Text(app.named(c).display()).font(VF.display(16)).foregroundStyle(VF.ink).lineLimit(1)
+                if let r = c.unsupportedReason { Text(r).font(VF.body(10)).foregroundStyle(VF.amber).lineLimit(1) }
             }
-            Text(app.named(c).display()).font(VF.display(18)).foregroundStyle(VF.ink).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            Text([quality, c.sizeBytes.map { Format.bytes($0) }].compactMap { $0 }.joined(separator: " · ")).font(VF.mono(10)).foregroundStyle(VF.ink2)
-            if let r = c.unsupportedReason {
-                Text(r).font(VF.body(11)).foregroundStyle(VF.amber).lineLimit(2)
-            } else {
-                Button { app.quickDownload(c.id) } label: { Label("İndir", systemImage: "arrow.down.to.line") }
-                    .buttonStyle(PrimaryButtonStyle(height: 36))
+            Spacer(minLength: 0)
+            if c.unsupportedReason == nil {
+                Button { app.quickDownload(c.id) } label: {
+                    Image(systemName: "arrow.down.to.line").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 40, height: 40).background(VF.redFill, in: RoundedRectangle(cornerRadius: 6))
+                }
+                .buttonStyle(.plain).accessibilityLabel("İndir")
             }
         }
-        .padding(12).frame(width: 176, alignment: .topLeading)
+        .padding(.leading, 10).padding(.trailing, 6).padding(.vertical, 6)
+        .frame(width: 236, height: 56)
         .background(VF.surface, in: RoundedRectangle(cornerRadius: 4))
         .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(VF.red, lineWidth: 1.5))
         .contentShape(Rectangle())
@@ -159,27 +163,29 @@ struct CaptureCard: View {
     }
 }
 
-/// İnen/sıradaki iş karesi: amber ilerleme.
+/// İnen/sıradaki iş karesi (kompakt): ad, ince amber çizgi, yüzde ve hız.
 struct JobCard: View {
     @EnvironmentObject var app: AppModel
     let j: JobRecord
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(j.state == .Downloading ? "İniyor" : j.statusText).font(VF.body(11)).foregroundStyle(j.statusColor).lineLimit(1)
-                Spacer()
-                if let f = j.fraction, j.isActive { Text("\(Int(f * 100))%").font(VF.mono(10)).foregroundStyle(VF.ink3) }
-            }
-            Text(j.title).font(VF.body(14)).foregroundStyle(j.state == .Queued ? VF.ink2 : VF.ink).lineLimit(2)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(j.title).font(VF.body(13)).foregroundStyle(j.state == .Queued ? VF.ink2 : VF.ink).lineLimit(1)
             if j.isActive || j.state == .Paused {
-                ProgressView(value: j.fraction ?? 0).progressViewStyle(.linear).tint(VF.amber)
-                    .background(VF.raised).clipShape(Capsule()).frame(height: 4)
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(VF.raised)
+                        Capsule().fill(VF.amber).frame(width: g.size.width * (j.fraction ?? 0))
+                    }
+                }.frame(height: 3)
             }
-            if j.speedBps > 0 && j.state == .Downloading {
-                Text("\(Format.bytes(j.speedBps))/sn" + (j.remainingSeconds.map { " · " + Clock.format($0) } ?? "")).font(VF.mono(10)).foregroundStyle(VF.ink3)
+            HStack(spacing: 6) {
+                Text(j.state == .Downloading ? "\(Int((j.fraction ?? 0) * 100))%" : j.statusText).foregroundStyle(j.statusColor)
+                if j.speedBps > 0 && j.state == .Downloading { Text("\(Format.bytes(j.speedBps))/sn").foregroundStyle(VF.ink3) }
             }
+            .font(VF.mono(10)).lineLimit(1)
         }
-        .padding(12).frame(width: 156, alignment: .topLeading).frame(minHeight: 112, alignment: .topLeading)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .frame(width: 176, height: 56, alignment: .leading)
         .background(VF.surface, in: RoundedRectangle(cornerRadius: 4))
         .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(VF.hairline))
         .contentShape(Rectangle())

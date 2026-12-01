@@ -50,6 +50,24 @@ actor IntroAnalyzer {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    static let trustedSources: Set<String> = ["Elle", "SkipDB", "AniSkip", "IntroDB"]
+
+    /// Topluluk veritabanlarından (AniSkip, SkipDB, IntroDB) giriş/jenerik: oynatıcı açılırken çağrılır, sonuç kaydedilir.
+    /// Elle işaretlenmiş ya da daha önce veritabanından gelmiş bilgi varsa ağa çıkılmaz (`force` hariç).
+    func fetchOnline(_ file: URL, force: Bool = false) async -> SkipInfo? {
+        let display = file.lastPathComponent
+        let name = MediaNamer.parse(Self.stripExt(display))
+        guard let ep = name.episode else { return nil }
+        let old = entryFor(file, display)
+        if !force, let e = old, Self.trustedSources.contains(e.info.source), e.info.hasIntro || e.info.hasCredits { return e.info }
+        let dur = await AudioDecode.durationMs(file)
+        guard dur > 60_000, var info = await SkipSources(http).find(name.title, name.season, ep, dur) else { return nil }
+        if !info.hasCredits, let c = old?.info.creditsStartMs { info.creditsStartMs = c; info.creditsEndMs = old?.info.creditsEndMs }
+        save(Entry(key: old?.key ?? Self.keyOf(display), path: Paths.relative(file), series: MediaNamer.fold(name.title), season: name.season, episode: ep, info: info))
+        await writeChapters(file, info)
+        return info
+    }
+
     private func seriesDir(_ series: String) -> URL { Paths.fingerprints.appendingPathComponent(FileNames.sanitize(series).ifBlank("dizi")) }
 
     /// Oynatıcıdan elle işaretleme: bu bölüme kaydedilir ve aynı dizinin taranmış diğer bölümlerinde aranır.

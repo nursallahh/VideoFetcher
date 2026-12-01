@@ -31,6 +31,7 @@ import VideoFetcherCore
     var autoplay = false
 
     private var seen = Set<String>()
+    private var committedUrl = ""
     private var userAgent = URLSessionFetcher.defaultUA
     private var observers: [NSKeyValueObservation] = []
     static var sharedRules: WKContentRuleList?
@@ -59,6 +60,9 @@ import VideoFetcherCore
         observers.append(webView.observe(\.canGoBack) { [weak self] w, _ in Task { @MainActor in self?.canGoBack = w.canGoBack } })
         observers.append(webView.observe(\.canGoForward) { [weak self] w, _ in Task { @MainActor in self?.canGoForward = w.canGoForward } })
         observers.append(webView.observe(\.isLoading) { [weak self] w, _ in Task { @MainActor in self?.loading = w.isLoading } })
+        // Tek sayfa uygulamaları (history.pushState) ve sayfa içi bölüm geçişleri: gezinme olayı gelmez, adres ve başlık değişir.
+        observers.append(webView.observe(\.url) { [weak self] w, _ in let u = w.url?.absoluteString ?? ""; Task { @MainActor in self?.urlChanged(u) } })
+        observers.append(webView.observe(\.title) { [weak self] w, _ in let t = w.title ?? ""; Task { @MainActor in self?.titleChanged(t) } })
         webView.evaluateJavaScript("navigator.userAgent") { [weak self] r, _ in if let ua = r as? String { Task { @MainActor in self?.userAgent = ua } } }
     }
 
@@ -99,13 +103,41 @@ import VideoFetcherCore
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         seen.removeAll()
         let u = webView.url?.absoluteString ?? ""
+        committedUrl = Self.pageKey(u)
         url = u
         onPageChanged?(u)
     }
 
+    /// Adresin parça (#) dışındaki kısmı: aynı sayfada çapa değişimi yeni sayfa sayılmaz.
+    static func pageKey(_ u: String) -> String { u.substringBefore("#") }
+
+    private func urlChanged(_ u: String) {
+        guard u.hasPrefix("http") else { return }
+        let key = Self.pageKey(u)
+        if key == committedUrl { return }
+        committedUrl = key
+        seen.removeAll()
+        url = u
+        onPageChanged?(u)
+        // Önceki bölümün kaynak kayıtları yeniden bildirilmesin.
+        webView.evaluateJavaScript("try{performance.clearResourceTimings()}catch(e){}", completionHandler: nil)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self, Self.pageKey(self.webView.url?.absoluteString ?? "") == key else { return }
+            self.collectMeta()
+        }
+    }
+
+    private func titleChanged(_ t: String) {
+        let t = t.trimmed
+        guard !t.isBlank, t != title else { return }
+        title = t
+        onTitle?(t)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         let t = webView.title ?? ""
-        title = t; onTitle?(t)
+        if !t.isBlank { title = t; onTitle?(t) }
         url = webView.url?.absoluteString ?? url
         collectMeta()
         if autoplay { webView.evaluateJavaScript("(function(){try{document.querySelectorAll('video').forEach(function(v){v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){})});}catch(e){}})()") }

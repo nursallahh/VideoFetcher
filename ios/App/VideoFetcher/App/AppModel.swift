@@ -50,6 +50,9 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
         set { if newValue { findSheet = .options } else if findSheet == .options { findSheet = nil } }
     }
     @Published var subtitleQuery = ""
+    /// Yakalanma sırası (şeritte en yeni önde).
+    @Published var captureSeq: [String: Int] = [:]
+    private var seqCounter = 0
     /// Az önce biten video: üstte "Hazır · Oynat" çubuğu.
     @Published var readyToPlay: LibraryItem? = nil
     @Published var onlineStatus: String? = nil
@@ -171,7 +174,7 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
         generation += 1
         book.clear(); publishBook()
         selectedIds = []; warnings = []; episodes = []; sourceSpeeds = [:]; onlineSubs = []
-        protectedSystem = nil
+        protectedSystem = nil; captureSeq = [:]
     }
 
     private func publishBook() { primary = book.primary; other = book.other }
@@ -182,6 +185,8 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
     }
 
     func onBrowserPageChanged(_ url: String) {
+        // Önceki sayfanın başlığı yeni sayfadaki videoya ad olmasın.
+        pageTitle = browser.webView.title?.trimmed.nilIfBlank
         if url.hasPrefix("http") {
             address = url
             if let id = browserStore.activeId { browserStore.updateTab(id, url, nil) }
@@ -208,7 +213,11 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
             case .streams(let list, let w):
                 var changed = false
                 let subs = book.primary.first?.subtitles ?? []
-                for c in list { changed = book.add(c.with { $0.subtitles = ($0.subtitles + subs).distinctBy { $0.url } }) || changed }
+                for c in list {
+                    if book.add(c.with { $0.subtitles = ($0.subtitles + subs).distinctBy { $0.url } }) {
+                        changed = true; seqCounter += 1; captureSeq[c.id] = seqCounter
+                    }
+                }
                 if changed { warnings = (warnings + w).distinctBy { $0 }; publishBook() }
                 if selectedIds.isEmpty, let pick = QualityPreset.pick(all, currentPreset()) { selectedIds = [pick.id] }
             case .protected(let s): protectedSystem = s

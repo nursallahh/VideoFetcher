@@ -81,6 +81,7 @@ struct LeadJob: View {
     @EnvironmentObject var app: AppModel
     @ObservedObject var c = DownloadCoordinator.shared
     let j: JobRecord
+    @State private var details = false
 
     var connections: String? {
         guard let r = j.message.range(of: #"(\d+) bağlantı"#, options: .regularExpression) else { return nil }
@@ -113,6 +114,36 @@ struct LeadJob: View {
                     Button { c.resume(j.id) } label: { Label(j.state == .Failed ? "Yeniden dene" : "Sürdür", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(SecondaryButtonStyle())
                 }
                 Button { c.cancel(j.id) } label: { Text("İptal").frame(maxWidth: .infinity) }.buttonStyle(SecondaryButtonStyle())
+                Button { details = true } label: { Image(systemName: "info.circle") }.buttonStyle(SecondaryButtonStyle()).accessibilityLabel("Ayrıntılar")
+            }
+        }
+        .sheet(isPresented: $details) { JobDetailsSheet(j: j, stats: c.stats[j.id]).preferredColorScheme(.dark) }
+    }
+}
+
+/// İndirme ayrıntıları: bağlantı/hata sayıları ve son olaylar; sorun bildirmek için kopyalanabilir.
+struct JobDetailsSheet: View {
+    let j: JobRecord
+    let stats: JobStats?
+    @Environment(\.dismiss) var dismiss
+    var text: String {
+        var lines = [j.title, j.qualityLabel, "Durum: \(j.statusText) · \(j.message)"]
+        if let e = j.error { lines.append("Hata: \(e)") }
+        if let s = stats { lines.append(s.summary()); lines += s.events.get }
+        else { lines.append("Bu oturumda ayrıntı yok (uygulama yeniden açıldıysa iş yeniden başlayınca dolar).") }
+        return lines.joined(separator: "\n")
+    }
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(text).font(VF.mono(11)).foregroundStyle(VF.ink2).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+            }
+            .background(VF.bg)
+            .navigationTitle("Ayrıntılar").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Kapat") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) { Button("Kopyala") { UIPasteboard.general.string = text } }
             }
         }
     }

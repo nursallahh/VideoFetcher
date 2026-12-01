@@ -48,7 +48,7 @@ struct FilmStrip<Content: View>: View {
     var vertical: CGFloat = 6
     @ViewBuilder var content: () -> Content
     var body: some View {
-        VStack(spacing: 6) { Sprockets(); content(); Sprockets() }
+        VStack(spacing: 4) { Sprockets(); content(); Sprockets() }
             .padding(.vertical, vertical)
             .background(VF.strip)
     }
@@ -98,16 +98,16 @@ struct IconButton: View {
 /// İndirmenin parça haritası: her hücre bir parça; inenler koyu, inmekte olanlar amber, kalanlar sönük.
 struct CellMap: View {
     let fraction: Double
-    var cells = 180
+    var cells = 120
     var active = true
     var body: some View {
         let done = Int((fraction.clamped(0, 1) * Double(cells)).rounded(.down))
         let flying = active ? min(cells - done, max(1, cells / 8)) : 0
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 6), spacing: 2), count: 18), spacing: 2) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 4), spacing: 2), count: 24), spacing: 2) {
             ForEach(0..<cells, id: \.self) { k in
                 RoundedRectangle(cornerRadius: 2)
                     .fill(k < done ? VF.doneCell : (k < done + flying ? VF.amber : VF.raised))
-                    .frame(height: 11)
+                    .frame(height: 7)
             }
         }
         .accessibilityElement().accessibilityLabel("İndirmenin yüzde \(Int(fraction * 100))'i tamamlandı")

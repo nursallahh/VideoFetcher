@@ -117,4 +117,13 @@ final class SyncTests: XCTestCase {
         XCTAssertTrue((2_400_000...2_420_000).contains(p.creditsStartMs!))
         XCTAssertNil(SkipPoints.find(Array(c.prefix(10)), 0).introStartMs)
     }
+
+    func testIntroDbResponsesAreParsed() {
+        let a = SkipSources.parseIntroDb(Json.decode(#"{"intro":{"start_sec":2.5,"end_sec":58},"outro":{"start_sec":2410,"end_sec":2470}}"#) as! [String: Any])
+        XCTAssertEqual(2_500, a?.introStartMs); XCTAssertEqual(58_000, a?.introEndMs); XCTAssertEqual(2_410_000, a?.creditsStartMs)
+        XCTAssertEqual("IntroDB", a?.source)
+        let b = SkipSources.parseIntroDb(Json.decode(#"{"segments":{"intro":[{"start_ms":null,"end_ms":90000}]}}"#) as! [String: Any])
+        XCTAssertEqual(0, b?.introStartMs); XCTAssertEqual(90_000, b?.introEndMs)
+        XCTAssertNil(SkipSources.parseIntroDb(Json.decode(#"{"error":"not found"}"#) as! [String: Any]))
+    }
 }

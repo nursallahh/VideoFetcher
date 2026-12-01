@@ -23,6 +23,11 @@ import VideoFetcherCore
     @Published var toast: String? = nil
     @Published var syncing = false
     @Published var markStart: Int64? = nil
+    @Published var onlineSubs: [SubtitleTrack] = []
+    @Published var subSearching = false
+    @Published var subStatus: String? = nil
+    @Published var introLoading = false
+    private let http = URLSessionFetcher()
     private var timeObs: Any?
     private var introAnswered = false
     private var cues: [Subtitles.Cue] = []
@@ -63,6 +68,12 @@ import VideoFetcherCore
         tracks = list
         if !list.isEmpty { selectTrack(0) }
         skip = await IntroAnalyzer.shared.lookup(item.url, item.name)
+        // Topluluk veritabanı (AniSkip / SkipDB / IntroDB) yerel tahminden önce gelir.
+        if skip.map({ !IntroAnalyzer.trustedSources.contains($0.source) }) ?? true {
+            introLoading = true
+            if let online = await IntroAnalyzer.shared.fetchOnline(item.url) { skip = online; toast = "Giriş/jenerik bilgisi: \(online.source)" }
+            introLoading = false
+        }
         if skip == nil, let c = list.first?.1 {
             let p = SkipPoints.find(c, d)
             if let s = p.introStartMs, let e = p.introEndMs { skip = SkipInfo(introStartMs: s, introEndMs: e, creditsStartMs: p.creditsStartMs, source: "Altyazı") }
@@ -152,6 +163,46 @@ import VideoFetcherCore
         }
     }
 
+    /// Veritabanından yeniden getirir (elle işaretleme dışında var olanın üzerine yazar).
+    func refetchIntro() {
+        introLoading = true
+        Task {
+            defer { introLoading = false }
+            if let online = await IntroAnalyzer.shared.fetchOnline(item.url, force: true) { skip = online; toast = "Giriş/jenerik: \(online.source)" }
+            else { toast = "Veritabanında bu bölüm için kayıt yok" }
+        }
+    }
+
+    /// İnternette altyazı: dosya adından dizi/film, sezon, bölüm ve OpenSubtitles karması (birebir sürüm eşleşmesi).
+    func searchSubtitles(_ lang: String) {
+        let q = MediaNamer.parse(IntroAnalyzer.stripExt(item.name))
+        let query = q.display()
+        subSearching = true; subStatus = "Aranıyor: \(query)…"
+        Task {
+            defer { subSearching = false }
+            var found: [SubtitleTrack] = []
+            for l in lang.components(separatedBy: ",") where found.isEmpty {
+                found = await OnlineSubtitles(http).search(query, lang: l.trimmed, limit: 20, file: item.url)
+            }
+            onlineSubs = found
+            subStatus = found.isEmpty ? "\(query) için \(SubtitleLang.langName(lang)) altyazı bulunamadı" : "\(found.count) altyazı bulundu (✓ birebir: bu dosyayla aynı sürüm)"
+        }
+    }
+
+    /// Seçilen internet altyazısını indirir, iz olarak ekler, sese göre eşitler ve yan .srt'ye yazar.
+    func useOnline(_ t: SubtitleTrack) {
+        subStatus = "İndiriliyor: \(t.name.take(40))…"
+        Task {
+            guard let text = try? await OnlineSubtitles(http).download(t) else { subStatus = "Altyazı indirilemedi"; return }
+            let c = Subtitles.parse(text)
+            guard !c.isEmpty else { subStatus = "Altyazı okunamadı"; return }
+            tracks.append(("İnternet: \(t.name.take(40))", c)); selectTrack(tracks.count - 1)
+            try? FileIO.writeText(item.url.deletingPathExtension().appendingPathExtension("srt"), Subtitles.toSrt(c))
+            subStatus = "Eklendi; sese göre eşitleniyor…"
+            autoSync()
+        }
+    }
+
     /// Aynı klasörde bir sonraki bölüm (ad: "Dizi - S01E04 …").
     func nextEpisode(in library: [LibraryItem]) -> LibraryItem? {
         let me = MediaNamer.parse(IntroAnalyzer.stripExt(item.name))
@@ -189,6 +240,7 @@ struct PlayerView: View {
     @State private var seekPreview: Double? = nil
     @State private var importing = false
     @State private var sharing = false
+    @State private var showMenu = false
 
     init(item: LibraryItem) { _model = StateObject(wrappedValue: PlayerModel(item: item)) }
 
@@ -219,6 +271,12 @@ struct PlayerView: View {
         .onDisappear { model.close() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.plainText, .text, .data]) { r in if case .success(let u) = r { model.addSubtitleFile(u) } }
         .sheet(isPresented: $sharing) { ShareSheet(items: [model.item.url]) }
+        .sheet(isPresented: $showMenu) {
+            PlayerMenuSheet(model: model, importFile: { showMenu = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { importing = true } },
+                            share: { showMenu = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { sharing = true } })
+                .presentationDetents([.medium, .large])
+                .preferredColorScheme(.dark)
+        }
     }
 
     private func doubleTapZones(_ size: CGSize) -> some View {
@@ -256,20 +314,9 @@ struct PlayerView: View {
                 Text(model.item.name).lineLimit(1).font(.subheadline.bold())
                 Spacer()
                 RoutePicker().frame(width: 32, height: 32)
-                Menu {
-                    Section("Hız") { ForEach([0.5, 0.75, 1, 1.25, 1.5, 2] as [Float], id: \.self) { r in Button("\(r == 1 ? "Normal" : String(format: "%.2g×", r))") { model.setRate(r) } } }
-                    Section("Altyazı") {
-                        Button("Kapalı") { model.selectTrack(nil) }
-                        ForEach(model.tracks.indices, id: \.self) { i in Button(model.tracks[i].0) { model.selectTrack(i) } }
-                        Button("Dosyadan ekle…") { importing = true }
-                        Button("0,5 sn erken") { model.shiftSubtitle(-500) }
-                        Button("0,5 sn geç") { model.shiftSubtitle(500) }
-                        Button(model.syncing ? "Eşitleniyor…" : "Otomatik eşitle") { model.autoSync() }
-                        Button("Zamanlamayı dosyaya kaydet") { model.saveSubtitleTiming() }
-                    }
-                    Section("Giriş") { Button(model.markStart == nil ? "Girişi işaretle (başlangıç)" : "Girişi işaretle (bitiş)") { model.markIntro() } }
-                    Button("Başka uygulamada aç / Paylaş") { sharing = true }
-                } label: { Image(systemName: "ellipsis.circle").font(.title2) }
+                // Menü yerine sayfa: oynatma sürerken saniyede birkaç kez yenilenen ekranda açılır menü kapanıyordu.
+                Button { showMenu = true } label: { Image(systemName: "ellipsis.circle").font(.title2) }
+                    .accessibilityLabel("Oynatıcı seçenekleri")
             }
             .padding().foregroundStyle(.white)
             .background(LinearGradient(colors: [.black.opacity(0.7), .clear], startPoint: .top, endPoint: .bottom))
@@ -304,6 +351,86 @@ struct PlayerView: View {
                 }
             }.padding(.trailing, 20).padding(.bottom, controls ? 110 : 40)
         } }
+    }
+}
+
+/// Oynatıcı seçenekleri: hız, altyazı (iz, internetten ara, kaydırma, eşitleme), giriş/jenerik, paylaş.
+struct PlayerMenuSheet: View {
+    @ObservedObject var model: PlayerModel
+    let importFile: () -> Void
+    let share: () -> Void
+    @State private var lang = SettingsStore.shared.value.preferredSubtitleLanguage
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Hız") {
+                    Picker("Hız", selection: Binding(get: { model.rate }, set: { model.setRate($0) })) {
+                        ForEach([0.5, 0.75, 1, 1.25, 1.5, 2] as [Float], id: \.self) { r in Text(r == 1 ? "1×" : String(format: "%.2g×", r)).tag(r) }
+                    }.pickerStyle(.segmented)
+                }
+                Section("Altyazı") {
+                    row("Kapalı", model.activeTrack == nil) { model.selectTrack(nil) }
+                    ForEach(model.tracks.indices, id: \.self) { i in row(model.tracks[i].0, model.activeTrack == i) { model.selectTrack(i) } }
+                    Button("Dosyadan ekle…", action: importFile)
+                }
+                Section {
+                    Picker("Dil", selection: $lang) { Text("Türkçe").tag("tr"); Text("İngilizce").tag("en"); Text("TR, yoksa EN").tag("tr,en") }.pickerStyle(.segmented)
+                    Button { model.searchSubtitles(lang) } label: {
+                        HStack { Text(model.subSearching ? "Aranıyor…" : "İnternette ara"); Spacer(); if model.subSearching { ProgressView() } }
+                    }.disabled(model.subSearching)
+                    if let s = model.subStatus { Text(s).font(VF.body(12)).foregroundStyle(VF.ink2) }
+                    ForEach(model.onlineSubs, id: \.url) { t in
+                        Button { model.useOnline(t) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(t.name).font(VF.body(14)).foregroundStyle(VF.ink).lineLimit(2)
+                                Text(SubtitleLang.langName(t.language)).font(VF.mono(10)).foregroundStyle(VF.ink3)
+                            }
+                        }
+                    }
+                } header: { Text("İnternetten altyazı") } footer: { Text("Dosya adından dizi/bölüm ve dosya karması ile aranır; seçilen altyazı sese göre eşitlenip yanına .srt olarak kaydedilir.") }
+                Section("Zamanlama") {
+                    HStack {
+                        Button { model.shiftSubtitle(-500) } label: { Image(systemName: "minus") }.buttonStyle(.bordered)
+                        Spacer()
+                        Text(String(format: "%+.1f sn", Double(model.subtitleOffsetMs) / 1000).replacingOccurrences(of: ".", with: ",")).font(VF.mono(15))
+                        Spacer()
+                        Button { model.shiftSubtitle(500) } label: { Image(systemName: "plus") }.buttonStyle(.bordered)
+                    }
+                    Button(model.syncing ? "Eşitleniyor…" : "Sese göre otomatik eşitle") { model.autoSync() }.disabled(model.syncing)
+                    Button("Zamanlamayı dosyaya kaydet") { model.saveSubtitleTiming() }
+                }
+                Section {
+                    if let s = model.skip {
+                        Text(Self.describe(s)).font(VF.body(13)).foregroundStyle(VF.ink2)
+                    } else {
+                        Text(model.introLoading ? "Veritabanında aranıyor…" : "Bu bölüm için giriş bilgisi yok").font(VF.body(13)).foregroundStyle(VF.ink3)
+                    }
+                    Button { model.refetchIntro() } label: {
+                        HStack { Text("Veritabanından getir (AniSkip, SkipDB, IntroDB)"); Spacer(); if model.introLoading { ProgressView() } }
+                    }.disabled(model.introLoading)
+                    Button(model.markStart == nil ? "Girişi elle işaretle: başlangıç" : "Girişi elle işaretle: bitiş") { model.markIntro() }
+                } header: { Text("Giriş ve jenerik") }
+                Section { Button("Başka uygulamada aç / Paylaş", action: share) }
+            }
+            .scrollContentBackground(.hidden).background(VF.bg)
+            .tint(VF.red)
+            .navigationTitle("Oynatıcı").navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    static func describe(_ s: SkipInfo) -> String {
+        func t(_ ms: Int64) -> String { Clock.format(Double(ms) / 1000) }
+        var parts: [String] = []
+        if s.hasIntro, let a = s.introStartMs, let b = s.introEndMs { parts.append("Giriş \(t(a))–\(t(b))") }
+        if let c = s.creditsStartMs { parts.append("Jenerik \(t(c))") }
+        return parts.joined(separator: " · ") + (s.source.isBlank ? "" : " · kaynak: \(s.source)")
+    }
+
+    @ViewBuilder private func row(_ title: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack { Text(title).foregroundStyle(VF.ink).lineLimit(1); Spacer(); if on { Image(systemName: "checkmark").foregroundStyle(VF.red) } }
+        }
     }
 }
 
