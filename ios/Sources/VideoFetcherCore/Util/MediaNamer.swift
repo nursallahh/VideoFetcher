@@ -89,7 +89,11 @@ public enum MediaNamer {
         return Name(Rx(#"\s*\(\d{4}\)\s*$"#).replace(display, with: "").trimmed, nil, nil, year: year)
     }
 
-    static func clean(_ s: String, _ siteWord: String?) -> String {
+    static let seSplitRe = Rx(#"(?i)\bS(\d{1,2})\s*[·•:|,/.\-]\s*E(\d{1,4})\b"#)
+
+    static func clean(_ s0: String, _ siteWord: String?) -> String {
+        // "S1 · E4" ayraçlarla bölünmesin.
+        let s = seSplitRe.replace(s0) { m in "S\(m[1])E\(m[2])" }
         let parts = s.split(any: [" | ", " – ", " — ", " - ", " · ", " :: ", "|"]).map { $0.trimmed }.filter { !$0.isBlank }
         let kept = parts.filter { p in !(siteWord != nil && siteWord!.count >= 3 && p.lowercased().replacingOccurrences(of: " ", with: "").contains(siteWord!)) }
         let pick = kept.first { seRe.contains($0) || epRe.contains($0) } ?? kept.first ?? ""
