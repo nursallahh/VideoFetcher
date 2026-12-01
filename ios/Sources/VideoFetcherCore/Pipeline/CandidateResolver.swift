@@ -70,21 +70,78 @@ public final class CandidateResolver: @unchecked Sendable {
                 duration = sub.totalDurationSeconds
             }
             let subs = parsed.subtitles.map { SubtitleTrack(language: $0.language, name: $0.name, url: $0.url, format: "hls") } + c.subtitles
+            // Boyut: her kalitenin listesinden birkaç parçanın gerçek boyutu ölçülür (BANDWIDTH tepe değerdir, 2–4 kat şişirir).
+            let measured = await withTaskGroup(of: (String, Int64?).self) { g -> [String: Int64] in
+                for v in parsed.variants.prefix(8) {
+                    let http = self.http
+                    g.addTask {
+                        guard let t = try? await http.fetchText(v.url, c.headers),
+                              let p = try? HlsParser.parse(t, baseUrl: v.url, pageTitle: title, headers: c.headers) else { return (v.url, nil) }
+                        return (v.url, await Self.measureSize(http, p.segments, c.headers))
+                    }
+                }
+                var out: [String: Int64] = [:]
+                for await (u, sz) in g { if let sz { out[u] = sz } }
+                return out
+            }
             let videos = parsed.variants.map { v in v.with {
                 $0.title = title; $0.durationSeconds = duration; $0.masterUrl = c.url; $0.subtitles = subs
                 $0.relevanceScore = Relevance.score(duration, v.bandwidthBps, v.url, v.resolution)
-                $0.sizeBytes = Relevance.estimatedSizeBytes(duration, v.bandwidthBps)
+                $0.sizeBytes = measured[v.url] ?? Relevance.estimatedSizeBytes(duration, HlsParser.averageBandwidth(text, v.url) ?? v.bandwidthBps)
             } }
             return .streams(videos + [audioOnlyFrom(videos, duration)].compactMap { $0 }, warnings: [])
         }
         let warnings = parsed.isLive ? ["Canlı yayın: yalnızca şu an listede bulunan bölüm indirilir."] : []
         let d = parsed.totalDurationSeconds
+        let measured = await Self.measureSize(http, parsed.segments, c.headers)
         let main = c.with {
             $0.title = title; $0.durationSeconds = d; $0.resolution = c.resolution.ifBlank("HLS"); $0.prefetchedManifest = text
             $0.relevanceScore = Relevance.score(d, c.bandwidthBps, c.url, c.resolution)
-            $0.sizeBytes = Relevance.estimatedSizeBytes(d, c.bandwidthBps)
+            $0.sizeBytes = measured ?? Relevance.estimatedSizeBytes(d, c.bandwidthBps)
         }
         return .streams([main] + [audioOnlyFrom([main], d)].compactMap { $0 }, warnings: warnings)
+    }
+
+    /// HLS boyutu: bayt aralıklıysa toplam; değilse dağınık 4 parçanın gerçek boyutu (HEAD, olmazsa 1 baytlık aralık isteği)
+    /// süreye oranlanır. 4 sn içinde ölçülemezse nil.
+    static func measureSize(_ http: HttpFetcher, _ segs: [HlsSegment], _ headers: [String: String]) async -> Int64? {
+        guard segs.count >= 2 else { return nil }
+        if segs.allSatisfy({ $0.byteRange != nil }) {
+            return segs.reduce(Int64(0)) { $0 + Int64($1.byteRange!.count) }
+        }
+        let n = segs.count
+        let picks = Array(Set([min(1, n - 1), n / 3, (2 * n) / 3, max(0, n - 2)])).sorted()
+        let total = segs.reduce(0.0) { $0 + $1.durationSeconds }
+        let sizes = await withTaskGroup(of: (Int, Int64?).self) { g -> [(Int, Int64)] in
+            for i in picks {
+                let u = segs[i].url
+                g.addTask {
+                    let work = Task { () -> Int64? in
+                        if let r = try? await http.open(u, headers: headers, method: "HEAD", range: nil) {
+                            defer { r.close() }
+                            if (200...299).contains(r.code), let l = r.header("content-length").flatMap({ Int64($0) }), l > 0 { return l }
+                        }
+                        if let r = try? await http.open(u, headers: headers, method: "GET", range: 0...0) {
+                            defer { r.close() }
+                            if r.code == 206, let cr = r.header("content-range"), let t = Int64(cr.substringAfterLast("/")), t > 0 { return t }
+                        }
+                        return nil
+                    }
+                    let timer = Task { try? await sleepMs(4_000); work.cancel() }
+                    let v = await work.value
+                    timer.cancel()
+                    return (i, v)
+                }
+            }
+            var out: [(Int, Int64)] = []
+            for await (i, v) in g { if let v { out.append((i, v)) } }
+            return out
+        }
+        guard !sizes.isEmpty, total > 0 else { return nil }
+        let bytes = sizes.reduce(Int64(0)) { $0 + $1.1 }
+        let secs = sizes.reduce(0.0) { $0 + segs[$1.0].durationSeconds }
+        guard secs > 0 else { return nil }
+        return Int64(Double(bytes) / secs * total)
     }
 
     /// Yalnızca ses adayı: ayrı ses grubu varsa yalnız o; yoksa en düşük bant genişlikli video indirilip ses ayıklanır.

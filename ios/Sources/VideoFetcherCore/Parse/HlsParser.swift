@@ -19,6 +19,20 @@ public enum HlsParser {
         return text.trimStart("\u{FEFF}", " ", "\t", "\r", "\n", "\r\n").hasPrefix("#EXTM3U")
     }
 
+    private static let avgBandwidthRe = Rx(#"AVERAGE-BANDWIDTH=(\d+)"#)
+
+    /// Ana listede bu kalitenin ortalama bant genişliği (tepe değer yerine boyut tahmininde kullanılır).
+    public static func averageBandwidth(_ master: String, _ variantUrl: String) -> Int64? {
+        let lines = master.components(separatedBy: .newlines).map { $0.trimmed }
+        for i in 0..<max(0, lines.count - 1) where lines[i].startsWithIC("#EXT-X-STREAM-INF:") {
+            let next = lines[i + 1]
+            if !next.isEmpty && (variantUrl.hasSuffix(next.substringBefore("?")) || variantUrl.contains(next)) {
+                return avgBandwidthRe.find(lines[i]).flatMap { Int64($0[1]) }
+            }
+        }
+        return nil
+    }
+
     public static func parse(_ content: String, baseUrl: String, pageTitle: String, headers: [String: String]) throws -> HlsPlaylist {
         guard !content.isBlank else { throw DownloadError(.Unsupported, "Boş manifest") }
         let lines = content.components(separatedBy: CharacterSet(charactersIn: "\r\n")).map { $0.trimmed }.filter { !$0.isEmpty }
