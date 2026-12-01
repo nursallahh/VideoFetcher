@@ -237,8 +237,7 @@ public final class RangeDownloader: @unchecked Sendable {
         let active = Locked<[ObjectIdentifier: Piece]>([:])
         let onBytes: (Int64) -> Void = { n in
             let d = done.add(n)
-            let v = shown.max(d)
-            listener?(DownloadProgress(.Downloading, Double(v) / Double(total), v, total, "\(gate.currentLimit) bağlantı"))
+            shown.max(d) { v in listener?(DownloadProgress(.Downloading, Double(v) / Double(total), v, total, "\(gate.currentLimit) bağlantı")) }
         }
         let deferred = Locked<[(Piece, DownloadError)]>([])
 
@@ -295,8 +294,7 @@ public final class RangeDownloader: @unchecked Sendable {
             if pending.isEmpty { break }
             if pending.allSatisfy({ [401, 403, 404, 410].contains($0.1.httpCode ?? 0) }) { break }
             let batch = deferred.withLock { d -> [(Piece, DownloadError)] in let b = d; d.removeAll(); return b }
-            let v = shown.value
-            listener?(DownloadProgress(.Downloading, Double(v) / Double(total), v, total, "\(batch.count) parça yeniden deneniyor (\(round)/\(Self.RETRY_ROUNDS))"))
+            shown.read { v in listener?(DownloadProgress(.Downloading, Double(v) / Double(total), v, total, "\(batch.count) parça yeniden deneniyor (\(round)/\(Self.RETRY_ROUNDS))")) }
             try await sleepMs(Self.ROUND_WAIT_MS[round - 1] * retryDelayMs / 400)
             try await withThrowingTaskGroup(of: Void.self) { g in
                 for (pc, _) in batch {

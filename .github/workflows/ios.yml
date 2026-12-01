@@ -41,6 +41,9 @@ jobs:
         with:
           swift-version: swift-6.3.3-release
           swift-build: 6.3.3-RELEASE
+      - name: ffmpeg (medya testleri için)
+        run: choco install ffmpeg -y --no-progress; if ($LASTEXITCODE -ne 0) { Write-Host "ffmpeg kurulamadı; medya testleri atlanacak" }
+        shell: pwsh
       - name: swift test
         working-directory: ios
         shell: pwsh

@@ -113,6 +113,10 @@ public final class AtomicInt64: @unchecked Sendable {
     @discardableResult public func add(_ d: Int64) -> Int64 { lock.lock(); defer { lock.unlock() }; v += d; return v }
     public func set(_ n: Int64) { lock.lock(); v = n; lock.unlock() }
     @discardableResult public func max(_ n: Int64) -> Int64 { lock.lock(); defer { lock.unlock() }; if n > v { v = n }; return v }
+    /// Değeri büyütür ve `body`'yi aynı kilit altında çağırır: eşzamanlı yayınlar sıralı kalır, ilerleme geri gitmez.
+    public func max(_ n: Int64, then body: (Int64) -> Void) { lock.lock(); defer { lock.unlock() }; if n > v { v = n }; body(v) }
+    /// Mevcut değeri kilit altında okuyup `body`'yi çağırır.
+    public func read(_ body: (Int64) -> Void) { lock.lock(); defer { lock.unlock() }; body(v) }
 }
 
 public final class AtomicInt: @unchecked Sendable {

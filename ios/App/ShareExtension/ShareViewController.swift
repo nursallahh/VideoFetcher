@@ -37,7 +37,14 @@ final class ShareViewController: UIViewController {
     @MainActor private func openHostApp(_ url: URL) async {
         var r: UIResponder? = self
         while let cur = r {
-            if let app = cur as? UIApplication { app.open(url, options: [:], completionHandler: nil); return }
+            // open(_:options:completionHandler:) uzantı API'sinde kapalı; Objective-C seçicisiyle çağrılır.
+            let sel = NSSelectorFromString("openURL:options:completionHandler:")
+            if cur is UIApplication, cur.responds(to: sel) {
+                typealias OpenFn = @convention(c) (AnyObject, Selector, URL, NSDictionary, AnyObject?) -> Void
+                let fn = unsafeBitCast(cur.method(for: sel), to: OpenFn.self)
+                fn(cur, sel, url, NSDictionary(), nil)
+                return
+            }
             r = cur.next
         }
         _ = await extensionContext?.open(url)

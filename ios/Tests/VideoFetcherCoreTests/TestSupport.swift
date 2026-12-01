@@ -88,7 +88,7 @@ final class MockServer: HttpFetcher, @unchecked Sendable {
         if let handler = routes.get[path] ?? routes.get[url], let resp = handler(req) { return resp }
         if path == "/redirect" {
             // URLSession gibi yönlendirme izlenir: son adres finalUrl olur.
-            return try await open(self.url("media/sample.mp4"), headers: headers, method: method, range: range).redirected(from: url)
+            return try await open(self.url("media/big.mp4"), headers: headers, method: method, range: range).redirected(from: url)
         }
         if path == "/page.html" {
             let body = Array("<!doctype html><html><head><title>Sayfa</title></head><body><video src=\"/media/sample.mp4\"></video></body></html>".utf8)

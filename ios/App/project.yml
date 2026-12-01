@@ -81,8 +81,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.nursallahh.videofetcher.share
         PRODUCT_NAME: VideoFetcherShare
         INFOPLIST_FILE: ShareExtension/Info.plist
-        # Uzantıdan ana uygulamayı açabilmek için (UIApplication.open).
-        APPLICATION_EXTENSION_API_ONLY: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
     info:
       path: ShareExtension/Info.plist
       properties:

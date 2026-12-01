@@ -40,8 +40,10 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
         let skip = Set(already.map { $0.index })
         let onBytes: (Int64) -> Void = { n in
             let b = bytes.add(n)
-            let v = shown.max(b)
-            listener?(DownloadProgress(.Downloading, Double(completed.value) / Double(total), v, nil, "Parça \(completed.value)/\(total) • \(gate.currentLimit) bağlantı"))
+            shown.max(b) { v in
+                let c = completed.value
+                listener?(DownloadProgress(.Downloading, Double(c) / Double(total), v, nil, "Parça \(c)/\(total) • \(gate.currentLimit) bağlantı"))
+            }
         }
         func one(_ seg: HlsSegment) async throws -> DownloadError? {
             do {
@@ -49,8 +51,11 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
                 let throttled = try await fetchSegment(seg, headers, Self.fileOf(workDir, seg), gate, anyOk, inflight, onBytes)
                 anyOk.set(true)
                 if !throttled { gate.reportSuccess(nowMs() - t0) }
-                let c = completed.increment()
-                listener?(DownloadProgress(.Downloading, Double(c) / Double(total), shown.value, nil, "Parça \(c)/\(total) • \(gate.currentLimit) bağlantı"))
+                completed.increment()
+                shown.read { v in
+                    let c = completed.value
+                    listener?(DownloadProgress(.Downloading, Double(c) / Double(total), v, nil, "Parça \(c)/\(total) • \(gate.currentLimit) bağlantı"))
+                }
                 return nil
             } catch let e as DownloadError {
                 if e.kind == .Unsupported || e.kind == .Storage { throw e }
@@ -62,7 +67,8 @@ public final class HlsSegmentDownloader: @unchecked Sendable {
         for round in 0...Self.RETRY_ROUNDS {
             if pending.isEmpty { break }
             if round > 0 {
-                listener?(DownloadProgress(.Downloading, Double(completed.value) / Double(total), shown.value, nil,
+                let v = shown.value
+                listener?(DownloadProgress(.Downloading, Double(completed.value) / Double(total), v, nil,
                                            "\(pending.count) parça yeniden deneniyor (\(round)/\(Self.RETRY_ROUNDS))"))
                 try await sleepMs(Self.ROUND_WAIT_MS[round - 1] * retryDelayMs / 400)
             }

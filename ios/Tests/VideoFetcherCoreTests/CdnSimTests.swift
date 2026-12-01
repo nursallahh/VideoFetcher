@@ -75,7 +75,11 @@ final class CdnSimTests: XCTestCase {
     }
 
     func runHls(_ cdn: Cdn, _ label: String, _ segSize: Int) async throws -> Run {
-        let segs = (0..<(cdn.size / segSize)).map { HlsSegment(index: $0, url: cdn.url, durationSeconds: 4, byteRange: Int64($0 * segSize)...Int64(($0 + 1) * segSize - 1)) }
+        var segs: [HlsSegment] = []
+        for i in 0..<(cdn.size / segSize) {
+            let lo = Int64(i * segSize), hi = Int64((i + 1) * segSize - 1)
+            segs.append(HlsSegment(index: i, url: cdn.url, durationSeconds: 4, byteRange: lo...hi))
+        }
         let dir = work.appendingPathComponent(label)
         let log = ProgressLog()
         let t0 = nowMs()
