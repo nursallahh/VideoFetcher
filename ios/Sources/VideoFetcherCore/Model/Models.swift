@@ -97,6 +97,15 @@ public enum AudioLanguage {
         default: return "\(SubtitleLang.langName(code!)) ses"
         }
     }
+    /// Tercihe göre sıra (küçük önde): "tr" Türkçe önce, "orig" orijinal/İngilizce önce, "any" fark etmez.
+    public static func rank(_ code: String?, _ pref: String) -> Int {
+        switch pref {
+        case "tr": return code == "tr" ? 0 : (code == nil ? 1 : 2)
+        case "orig": return (code == "orig" || code == "en") ? 0 : (code == nil ? 1 : (code == "tr" ? 3 : 2))
+        default: return 0
+        }
+    }
+
     public static func short(_ code: String?) -> String {
         switch code { case nil: return "?"; case "orig": return "ORİJ"; default: return code!.uppercased() }
     }

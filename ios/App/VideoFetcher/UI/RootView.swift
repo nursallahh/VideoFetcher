@@ -24,6 +24,7 @@ struct RootView: View {
         .overlay(alignment: .top) { TopBanners() }
         // Görünmez tarayıcı (toplu bölüm / bağlantı tazeleme): pencere hiyerarşisinde olmalı ki betikler çalışsın.
         .background(WebViewHost(controller: app.hidden).frame(width: 2, height: 2).opacity(0.01).allowsHitTesting(false))
+        .background(WebViewHost(controller: app.prober).frame(width: 2, height: 2).opacity(0.01).allowsHitTesting(false))
         .fullScreenCover(item: $app.playing) { item in PlayerView(item: item).environmentObject(app) }
         .preferredColorScheme(.dark)
         .tint(VF.red)

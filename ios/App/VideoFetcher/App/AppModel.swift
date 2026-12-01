@@ -78,6 +78,8 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
 
     let browser: BrowserController
     let hidden: BrowserController
+    /// Diğer ses kaynaklarını (dublaj / altyazılı sekmeleri) arka planda yoklayan ikinci görünmez tarayıcı.
+    let prober: BrowserController
     let coordinator = DownloadCoordinator.shared
     let settings = SettingsStore.shared
     let browserStore: BrowserStore
@@ -97,6 +99,7 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
     private init() {
         browser = BrowserController()
         hidden = BrowserController(hidden: true)
+        prober = BrowserController(hidden: true)
         browserStore = BrowserStore.decode(StateFile.read("browser.json"))
         browserTabs = browserStore.tabs(); activeTabId = browserStore.activeId
         wireBrowser()
@@ -115,6 +118,9 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
         browser.onTitle = { [weak self] t in self?.onBrowserTitle(t) }
         browser.onLinks = { [weak self] l in self?.onPageLinks(l) }
         browser.onMeta = { [weak self] u, og, h1 in self?.pageMeta[u] = (og, h1) }
+        browser.onSourceTab = { [weak self] label, url in self?.onSourceTab(label, url) }
+        browser.onSourceAlts = { [weak self] items in self?.onSourceAlts(items) }
+        browser.onFrameNavigated = { [weak self] u in self?.onFrameNavigated(u) }
     }
 
     private func saveBrowser() {
@@ -174,17 +180,108 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
 
     private func resetResults() {
         generation += 1
+        probed = []; probeQueue = []
         book.clear(); publishBook()
         selectedIds = []; warnings = []; episodes = []; sourceSpeeds = [:]; onlineSubs = []
         protectedSystem = nil; captureSeq = [:]
     }
 
-    private func publishBook() { primary = book.primary; other = book.other }
+    /// Yakalananlar ses dili tercihine göre sıralanır (Ayarlar › İndirme › Ses dili önceliği); eşitlikte mevcut sıra korunur.
+    private func publishBook() {
+        let pref = settings.value.audioPreference
+        func rank(_ c: MediaCandidate) -> Int { AudioLanguage.rank(c.audioLanguage, pref) }
+        primary = book.primary.enumerated().sorted { a, b in
+            let ra = rank(a.element), rb = rank(b.element)
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map { $0.element }
+        other = book.other
+    }
+
+    // MARK: Diğer ses kaynakları
+
+    private var lastTab: (label: String, at: Int64)? = nil
+    private var probed = Set<String>()
+    private var probeQueue: [(label: String, url: String)] = []
+    private var probing = false
+
+    private var recentTabLabel: String? {
+        guard let t = lastTab, nowMs() - t.at < 20_000 else { return nil }
+        return t.label
+    }
+
+    func onSourceTab(_ label: String, _ url: String?) {
+        lastTab = (label, nowMs())
+        if let url { enqueueProbe(label, url) }
+    }
+
+    /// Oynatıcı çerçevesi değişti (sekme değişimi sayfayı yenilemeden yalnızca iframe'i değiştirir): yeni oynatıcı yoklanır.
+    func onFrameNavigated(_ url: String) {
+        guard !MediaClassifier.isBlockedAdHost(Urls.hostOf(url)) else { return }
+        let path = Urls.pathOnly(url).lowercased()
+        guard path.contains("embed") || path.contains("player") || path.contains("video") || path.contains("iframe") || path.contains("/e/") || path.contains("/v/") || recentTabLabel != nil else { return }
+        enqueueProbe(recentTabLabel ?? "", url)
+    }
+
+    /// Sayfadaki sekmeler: ses dili belirten her sekmenin oynatıcısı yoklanır (en çok 6).
+    func onSourceAlts(_ items: [(String, String)]) {
+        let tabs = items.filter { AudioLanguage.guess(hls: nil, hints: [$0.0]) != nil }
+        guard tabs.count >= 1 else { return }
+        for (label, url) in tabs.prefix(6) { enqueueProbe(label, url) }
+    }
+
+    private func enqueueProbe(_ label: String, _ url: String) {
+        let key = url.substringBefore("#")
+        guard key.hasPrefix("http"), key != address.substringBefore("#"), !probed.contains(key),
+              !MediaClassifier.isBlockedAdHost(Urls.hostOf(url)) else { return }
+        probed.insert(key)
+        probeQueue.append((label, url))
+        runProbes()
+    }
+
+    private func runProbes() {
+        guard !probing, !probeQueue.isEmpty else { return }
+        probing = true
+        let gen = generation
+        let page = address
+        Task {
+            defer { probing = false; if gen == generation { runProbes() } else { probeQueue.removeAll() } }
+            while gen == generation, !probeQueue.isEmpty {
+                let (label, url) = probeQueue.removeFirst()
+                await probe(label, url, referer: page, gen: gen)
+            }
+        }
+    }
+
+    private func probe(_ label: String, _ url: String, referer: String, gen: Int) async {
+        let res = CandidateResolver(http)
+        let found = AtomicInt()
+        prober.autoplay = true
+        prober.onCandidate = { [weak self] raw in
+            Task { @MainActor in
+                guard let self, gen == self.generation, case .streams(let list, _)? = try? await res.resolve(raw) else { return }
+                var changed = false
+                for c in list {
+                    var t = c
+                    t.audioLanguage = AudioLanguage.guess(hls: c.audioLanguage, hints: [label, url, c.url])
+                    if self.book.add(t) { changed = true; found.increment(); self.seqCounter += 1; self.captureSeq[t.id] = self.seqCounter }
+                }
+                if changed { self.publishBook() }
+            }
+        }
+        prober.load(url, referer: referer)
+        let t0 = nowMs()
+        while nowMs() - t0 < 14_000, gen == generation {
+            try? await sleepMs(400)
+            if found.value > 0 && nowMs() - t0 > 4_000 { break }
+        }
+        prober.stop()
+        prober.onCandidate = nil
+    }
 
     /// Ses dilini etiketler: akıştaki dil yoksa kaynak/çerçeve adresi ve sayfa başlığındaki "dublaj / altyazılı" ipuçları.
     private func tagAudio(_ c: MediaCandidate) -> MediaCandidate {
         var c = c
-        let hints: [String?] = [c.url, c.masterUrl, c.headers["Referer"] ?? c.headers["referer"], address, pageTitle, c.title]
+        let hints: [String?] = [recentTabLabel, c.url, c.masterUrl, c.headers["Referer"] ?? c.headers["referer"], address, pageTitle, c.title]
         c.audioLanguage = AudioLanguage.guess(hls: c.audioLanguage, hints: hints)
         return c
     }
@@ -443,7 +540,10 @@ struct ShrinkState: Equatable { var name: String; var progress: Double }
         }
         hidden.stop()
         hidden.onCandidate = nil; hidden.onTitle = nil; hidden.onSubtitle = nil; hidden.onMeta = nil
-        let cands = found.primary.isEmpty ? found.other : found.primary
+        var cands = found.primary.isEmpty ? found.other : found.primary
+        let pref = settings.value.audioPreference
+        cands = cands.map { c in var t = c; t.audioLanguage = AudioLanguage.guess(hls: c.audioLanguage, hints: [c.url, url, title]); return t }
+        if let best = cands.map({ AudioLanguage.rank($0.audioLanguage, pref) }).min() { cands = cands.filter { AudioLanguage.rank($0.audioLanguage, pref) == best } }
         guard var pick = QualityPreset.pick(cands, preset) ?? cands.first else { return nil }
         pick.title = MediaNamer.guess(title, meta.0, meta.1, url).display()
         pick.subtitles = (pick.subtitles + subs).distinctBy { $0.url }

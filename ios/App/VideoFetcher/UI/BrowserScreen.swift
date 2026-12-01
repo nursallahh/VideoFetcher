@@ -23,6 +23,17 @@ struct BrowserScreen: View {
         VStack(spacing: 0) {
             addressBar
             if browser.loading { ProgressView(value: browser.progress).progressViewStyle(.linear).tint(VF.red).frame(height: 2) }
+            if let b = browser.blockedRedirect {
+                HStack(spacing: 8) {
+                    Image(systemName: "hand.raised.fill").foregroundStyle(VF.red)
+                    Text("Başka siteye yönlendirme engellendi: \(Urls.hostOf(b) ?? b)").font(VF.body(12)).foregroundStyle(VF.ink2).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button("Yine de aç") { browser.allowBlocked() }.font(VF.body(12, .semibold)).foregroundStyle(VF.ink3)
+                    Button { browser.blockedRedirect = nil } label: { Image(systemName: "xmark").font(.caption) }.foregroundStyle(VF.ink3).accessibilityLabel("Kapat")
+                }
+                .padding(.horizontal, 12).frame(height: 32).background(VF.surface)
+                .task(id: b) { try? await Task.sleep(nanoseconds: 6_000_000_000); if browser.blockedRedirect == b { browser.blockedRedirect = nil } }
+            }
             if showStrip { strip }
             ZStack {
                 if app.browserVisible { WebViewHost(controller: browser) }
@@ -85,35 +96,40 @@ struct BrowserScreen: View {
 
     // MARK: Film şeridi
 
+    /// Tek satırlık yakalama çubuğu: kaç video yakalandığı, en iyi kalite ve ses dili, inen işler. Dokununca panel açılır.
     private var strip: some View {
-        FilmStrip(vertical: 3) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    if let p = app.protectedSystem {
-                        stripCard(width: 200, highlight: false) {
-                            Label("Korumalı içerik", systemImage: "lock.fill").font(VF.body(11)).foregroundStyle(VF.red)
-                            Text("\(p): indirilemez").font(VF.body(14)).foregroundStyle(VF.ink2)
-                        }
+        let names = Labels.qualities(app.all)
+        let best = app.primary.first
+        let active = stripJobs.filter { $0.isActive }
+        return Button { app.findSheet = .results } label: {
+            HStack(spacing: 10) {
+                if app.protectedSystem != nil {
+                    Image(systemName: "lock.fill").foregroundStyle(VF.red)
+                    Text("Korumalı içerik: indirilemez").font(VF.body(13)).foregroundStyle(VF.ink2)
+                } else if !app.all.isEmpty {
+                    Circle().fill(VF.red).frame(width: 7, height: 7)
+                    Text("\(app.all.count) video yakalandı").font(VF.display(17)).foregroundStyle(VF.ink)
+                    if let b = best {
+                        AudioChip(code: b.audioLanguage)
+                        Text(names[b.id] ?? Labels.quality(b)).font(VF.mono(11)).foregroundStyle(VF.ink2)
                     }
-                    let names = Labels.qualities(app.all)
-                    ForEach(app.primary.filter { !queuedUrls.contains($0.url) }.sorted { (app.captureSeq[$0.id] ?? 0) > (app.captureSeq[$1.id] ?? 0) }) { c in
-                        CaptureCard(c: c, quality: names[c.id] ?? Labels.quality(c))
-                    }
-                    ForEach(stripJobs) { j in JobCard(j: j) }
-                    if !app.other.isEmpty || !app.subtitles.isEmpty || app.primary.count > 1 || !app.episodes.isEmpty {
-                        Button { app.findSheet = .results } label: {
-                            stripCard(width: 120, highlight: false) {
-                                Text("Tümü").font(VF.body(11)).foregroundStyle(VF.ink3)
-                                Text("\(app.all.count) video").font(VF.body(14)).foregroundStyle(VF.ink)
-                                Text([app.episodes.isEmpty ? nil : "\(app.episodes.count) bölüm", app.subtitles.isEmpty ? nil : "\(app.subtitles.count) altyazı"].compactMap { $0 }.joined(separator: " · "))
-                                    .font(VF.mono(10)).foregroundStyle(VF.ink2).lineLimit(1)
-                            }
-                        }.buttonStyle(.plain)
-                    }
+                } else {
+                    Text("Henüz video yakalanmadı").font(VF.body(13)).foregroundStyle(VF.ink3)
                 }
-                .padding(.horizontal, 12)
+                Spacer(minLength: 4)
+                if let j = active.first {
+                    Text(active.count > 1 ? "\(active.count) iniyor" : "%\(Int((j.fraction ?? 0) * 100)) iniyor").font(VF.mono(11)).foregroundStyle(VF.amber)
+                }
+                Image(systemName: "chevron.up").font(.system(size: 13, weight: .semibold)).foregroundStyle(VF.ink3)
             }
+            .padding(.horizontal, 14).frame(height: 44)
+            .background(VF.strip)
+            .overlay(alignment: .top) { Sprockets().opacity(0.8) }
+            .overlay(alignment: .bottom) { Rectangle().fill(VF.hairline).frame(height: 1) }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(app.all.count) video yakalandı. Listeyi aç")
     }
 
     @ViewBuilder private func stripCard<C: View>(width: CGFloat, highlight: Bool, @ViewBuilder _ c: () -> C) -> some View {
@@ -197,13 +213,18 @@ struct JobCard: View {
 /// Yakalananların tamamı: diğer adaylar, sayfadaki altyazılar, bölümler, çoklu seçim.
 struct ResultsSheet: View {
     @EnvironmentObject var app: AppModel
+    @ObservedObject var coordinator = DownloadCoordinator.shared
     @Environment(\.dismiss) var dismiss
+    var coordinatorJobs: [JobRecord] { coordinator.jobs.filter { $0.isActive || $0.state == .Paused } }
     var body: some View {
         let names = Labels.qualities(app.all)
         NavigationStack {
             List {
                 if !app.warnings.isEmpty {
                     Section { ForEach(app.warnings, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").font(VF.body(13)).foregroundStyle(VF.amber) } }
+                }
+                if !coordinatorJobs.isEmpty {
+                    Section("İnenler") { ForEach(coordinatorJobs) { j in JobCard(j: j).frame(maxWidth: .infinity, alignment: .leading).listRowBackground(VF.surface) } }
                 }
                 Section {
                     ForEach(app.primary) { c in CandidateRow(c: c, quality: names[c.id] ?? Labels.quality(c)) }
@@ -236,7 +257,7 @@ struct ResultsSheet: View {
                 }
             }
             .vfListStyle()
-            .navigationTitle("Yakalananlar").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Yakalanan videolar").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Kapat") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
@@ -246,6 +267,7 @@ struct ResultsSheet: View {
 
 struct CandidateRow: View {
     @EnvironmentObject var app: AppModel
+    @Environment(\.dismiss) var dismiss
     let c: MediaCandidate
     let quality: String
     var body: some View {
@@ -265,16 +287,16 @@ struct CandidateRow: View {
                 if let r = c.unsupportedReason { Text(r).font(VF.body(12)).foregroundStyle(VF.amber) }
             }
             Spacer()
-            Menu {
-                Button { app.quickDownload(c.id) } label: { Label("Şimdi indir", systemImage: "arrow.down") }
-                // Aynı sayfa yuvasında seçeneklere geçilir: liste kapanıp seçenekler açılır.
-                Button { app.openOptions(c.id) } label: { Label("Seçenekler…", systemImage: "slider.horizontal.3") }
-                Button { UIPasteboard.general.string = c.url } label: { Label("Bağlantıyı kopyala", systemImage: "link") }
-            } label: { Image(systemName: "arrow.down.circle.fill").font(.title2).foregroundStyle(VF.red) }
+            Button { app.quickDownload(c.id); dismiss() } label: {
+                Image(systemName: "arrow.down.to.line").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 40, height: 40).background(VF.redFill, in: RoundedRectangle(cornerRadius: 6))
+            }
+            .buttonStyle(.plain)
             .disabled(c.unsupportedReason != nil).accessibilityLabel("İndir")
         }
         .contentShape(Rectangle())
-        .onTapGesture { app.toggleSelected(c.id) }
+        .onTapGesture { if c.unsupportedReason == nil { app.openOptions(c.id) } }
+        .contextMenu { Button { UIPasteboard.general.string = c.url } label: { Label("Bağlantıyı kopyala", systemImage: "link") } }
         .listRowBackground(VF.surface)
     }
 }

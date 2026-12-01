@@ -13,28 +13,31 @@ struct ShelfScreen: View {
     @State private var searching = false
 
     struct Entry: Identifiable { let item: LibraryItem; let name: MediaNamer.Name; var id: String { item.id } }
-    struct Shelf: Identifiable { let id: String; let title: String; let subtitle: String?; let items: [Entry] }
+    struct ShelfGroup: Identifiable { let id: String; let title: String; let seasons: [Int: [Entry]] }
 
     var items: [LibraryItem] { filter.isBlank ? app.library : app.library.filter { $0.name.localizedCaseInsensitiveContains(filter) } }
 
     /// Diziler ad + sezona göre gruplanır (bölüm sırasıyla); kalanlar "Filmler ve diğerleri".
-    var shelves: [Shelf] {
-        var series: [String: [Entry]] = [:]
+    /// Diziler (ad → sezon → bölümler) ve diğerleri.
+    var groups: [ShelfGroup] {
+        var series: [String: [Int: [Entry]]] = [:]
+        var titles: [String: String] = [:]
         var order: [String] = []
         var others: [Entry] = []
         for it in items {
             let n = MediaNamer.parse(IntroAnalyzer.stripExt(it.name))
             if n.episode != nil {
-                let key = n.title + "#" + String(n.season ?? 1)
-                if series[key] == nil { order.append(key) }
-                series[key, default: []].append(Entry(item: it, name: n))
+                let key = MediaNamer.fold(n.title)
+                if series[key] == nil { order.append(key); titles[key] = n.title }
+                series[key, default: [:]][n.season ?? 1, default: []].append(Entry(item: it, name: n))
             } else { others.append(Entry(item: it, name: n)) }
         }
-        var out = order.map { k -> Shelf in
-            let list = series[k]!.sorted { ($0.name.episode ?? 0) < ($1.name.episode ?? 0) }
-            return Shelf(id: k, title: list[0].name.title, subtitle: "\(list[0].name.season ?? 1). Sezon", items: list)
+        var out = order.map { k -> ShelfGroup in
+            var seasons: [Int: [Entry]] = [:]
+            for (sn, list) in series[k]! { seasons[sn] = list.sorted { ($0.name.episode ?? 0) < ($1.name.episode ?? 0) } }
+            return ShelfGroup(id: k, title: titles[k] ?? k, seasons: seasons)
         }
-        if !others.isEmpty { out.append(Shelf(id: "#other", title: "Filmler ve diğerleri", subtitle: nil, items: others)) }
+        if !others.isEmpty { out.append(ShelfGroup(id: "#other", title: "Filmler ve diğerleri", seasons: [0: others])) }
         return out
     }
 
@@ -72,20 +75,8 @@ struct ShelfScreen: View {
                         Text("Raf boş. İndirilenler burada ve Dosyalar uygulamasında (iPhone'umda › VideoFetcher) görünür.")
                             .font(VF.body(14)).foregroundStyle(VF.ink2)
                     }
-                    ForEach(shelves) { sh in
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(sh.title).font(VF.display(22)).foregroundStyle(VF.ink).lineLimit(1)
-                                if let s = sh.subtitle { Text(s).font(VF.body(12)).foregroundStyle(VF.ink3) }
-                            }
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 14) {
-                                ForEach(sh.items) { e in
-                                    PosterCard(item: e.item, name: e.name, intro: app.introLabels[e.item.id])
-                                        .onTapGesture { app.playing = e.item }
-                                        .contextMenu { menu(e.item) }
-                                }
-                            }
-                        }
+                    ForEach(groups) { g in
+                        SeriesShelf(group: g, menu: { AnyView(menu($0)) })
                     }
                 }
                 .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 24)
@@ -127,6 +118,131 @@ struct ShelfScreen: View {
             }
         } label: { Label("Kasaya taşı", systemImage: "lock") }
         Button(role: .destructive) { confirmDelete = it } label: { Label("Sil", systemImage: "trash") }
+    }
+}
+
+/// Bir dizi: başlık, sezon seçimi, sezondaki bölümler dönme dolap biçiminde (ortadaki önde, yanlar dönerek arkada),
+/// altında seçili bölümün ayrıntısı ve eylemleri. Yandaki karta dokunmak onu öne getirir, öndekine dokunmak oynatır.
+struct SeriesShelf: View {
+    @EnvironmentObject var app: AppModel
+    let group: ShelfScreen.ShelfGroup
+    let menu: (LibraryItem) -> AnyView
+    @State private var season: Int? = nil
+    @State private var index: Int = 0
+
+    var seasons: [Int] { group.seasons.keys.sorted() }
+    var current: Int { season ?? seasons.first ?? 0 }
+    var entries: [ShelfScreen.Entry] { group.seasons[current] ?? [] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(group.title).font(VF.display(26)).foregroundStyle(VF.ink).lineLimit(1)
+            if seasons.count > 1 || (seasons.first ?? 0) > 0 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(seasons, id: \.self) { sn in
+                            Button { withAnimation(.easeInOut(duration: 0.2)) { season = sn; index = startIndex(group.seasons[sn] ?? []) } } label: {
+                                Text("\(sn). Sezon").font(VF.body(13, current == sn ? .semibold : .regular))
+                                    .foregroundStyle(current == sn ? VF.ink : VF.ink3)
+                                    .padding(.horizontal, 12).frame(height: 32)
+                                    .background(current == sn ? VF.raised : .clear, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(current == sn ? VF.red : VF.hairline, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain).accessibilityAddTraits(current == sn ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+            if !entries.isEmpty {
+                EpisodeCarousel(entries: entries, index: Binding(get: { min(index, entries.count - 1) }, set: { index = $0 }),
+                                play: { app.playing = $0 }, intro: { app.introLabels[$0.id] })
+                detail(entries[min(index, entries.count - 1)])
+            }
+        }
+        .onAppear { if season == nil { season = seasons.first; index = startIndex(entries) } }
+    }
+
+    /// Başlangıçta öne gelen bölüm: yarıda kalan ya da izlenmemiş ilk bölüm.
+    func startIndex(_ list: [ShelfScreen.Entry]) -> Int {
+        if let i = list.firstIndex(where: { let r = PlaybackStore.shared.get($0.item.url); return r.posMs > 5_000 && r.watchedAt == nil }) { return i }
+        return list.firstIndex(where: { PlaybackStore.shared.get($0.item.url).watchedAt == nil }) ?? 0
+    }
+
+    @ViewBuilder func detail(_ e: ShelfScreen.Entry) -> some View {
+        let rec = PlaybackStore.shared.get(e.item.url)
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(e.name.episode.map { "\(e.name.season ?? 1). Sezon \($0). Bölüm" } ?? e.item.name).font(VF.body(15, .medium)).foregroundStyle(VF.ink).lineLimit(1)
+                Text([rec.posMs > 5_000 && rec.watchedAt == nil ? "kaldığın yer " + Clock.format(Double(rec.posMs) / 1000) : nil,
+                      rec.watchedAt != nil ? "izlendi" : nil, Format.bytes(e.item.size), app.introLabels[e.item.id]].compactMap { $0 }.joined(separator: " · "))
+                    .font(VF.mono(11)).foregroundStyle(VF.ink3).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Menu { menu(e.item) } label: {
+                Image(systemName: "ellipsis").font(.system(size: 17)).foregroundStyle(VF.ink2).frame(width: 44, height: 44)
+                    .background(VF.raised, in: RoundedRectangle(cornerRadius: 6))
+            }.accessibilityLabel("Diğer")
+            Button { app.playing = e.item } label: { Label(rec.posMs > 5_000 && rec.watchedAt == nil ? "Devam" : "Oynat", systemImage: "play.fill") }
+                .buttonStyle(PrimaryButtonStyle(height: 44)).fixedSize()
+        }
+    }
+}
+
+/// Dönme dolap: kartlar üst üste biner, ortadaki önde ve düz, yanlar küçülüp dönerek arkaya gider.
+/// Sürükleyerek çevrilir, bırakınca en yakın karta oturur.
+struct EpisodeCarousel: View {
+    let entries: [ShelfScreen.Entry]
+    @Binding var index: Int
+    let play: (LibraryItem) -> Void
+    let intro: (LibraryItem) -> String?
+    @GestureState private var drag: CGFloat = 0
+    private let step: CGFloat = 86
+    private let cardW: CGFloat = 128
+
+    var body: some View {
+        GeometryReader { g in
+            let pos = Double(index) - Double(drag / step)
+            ZStack {
+                ForEach(entries.indices, id: \.self) { i in
+                    let d = Double(i) - pos
+                    if abs(d) < 4.5 {
+                        let e = entries[i]
+                        PosterCard(item: e.item, name: e.name, intro: nil)
+                            .frame(width: cardW)
+                            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(i == index && drag == 0 ? VF.red : .clear, lineWidth: 2).padding(.bottom, 22))
+                            .scaleEffect(1 - min(abs(d), 3) * 0.13)
+                            .rotation3DEffect(.degrees(-d * 30), axis: (x: 0, y: 1, z: 0), perspective: 0.55)
+                            .brightness(-min(abs(d), 3) * 0.12)
+                            .offset(x: CGFloat(d) * step)
+                            .zIndex(-abs(d))
+                            .opacity(abs(d) > 3.6 ? 0 : 1)
+                            .onTapGesture {
+                                if i == index { play(e.item) }
+                                else { withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { index = i } }
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel(e.name.episode.map { "\($0). Bölüm" } ?? e.item.name)
+                            .accessibilityHint(i == index ? "Oynatmak için dokunun" : "Öne getirmek için dokunun")
+                    }
+                }
+            }
+            .frame(width: g.size.width, height: g.size.height)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 8)
+                    .updating($drag) { v, s, _ in s = v.translation.width }
+                    .onEnded { v in
+                        let target = Double(index) - Double(v.predictedEndTranslation.width / step)
+                        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                            index = max(0, min(entries.count - 1, Int(target.rounded())))
+                        }
+                    }
+            )
+        }
+        .frame(height: 232)
+        .accessibilityAdjustableAction { dir in
+            switch dir { case .increment: index = min(entries.count - 1, index + 1); case .decrement: index = max(0, index - 1); default: break }
+        }
     }
 }
 

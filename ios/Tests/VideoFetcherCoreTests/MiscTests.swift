@@ -168,4 +168,13 @@ final class MiscTests: XCTestCase {
         XCTAssertTrue(hits.allSatisfy { $0.language == "tr" })
         XCTAssertTrue(hits.first!.name.contains("NF.WEB-DL"), hits.first!.name)
     }
+
+    func testSiteOf() {
+        XCTAssertEqual("dizi.com.tr", Urls.siteOf("player.dizi.com.tr"))
+        XCTAssertEqual("example.org", Urls.siteOf("a.b.example.org"))
+        XCTAssertEqual("example.org", Urls.siteOf("www.example.org"))
+        XCTAssertEqual("x.co.uk", Urls.siteOf("cdn.x.co.uk"))
+        XCTAssertNil(Urls.siteOf(nil))
+        XCTAssertNotEqual(Urls.siteOf("hdfilm.com"), Urls.siteOf("adsrv-click.net"))
+    }
 }

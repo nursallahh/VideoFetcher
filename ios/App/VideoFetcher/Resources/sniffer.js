@@ -176,4 +176,53 @@
     (performance.getEntriesByType('resource') || []).forEach(e => look(e.name));
     new PerformanceObserver(l => l.getEntries().forEach(e => look(e.name))).observe({ type: 'resource', buffered: true });
   } catch (e) {}
+
+  // Ses kaynağı sekmeleri (Türkçe dublaj / altyazılı / orijinal): tıklanan sekmenin adı bildirilir; ana sayfada
+  // sekmelerin işaret ettiği oynatıcı adresleri toplanır (uygulama diğer dilleri arka planda yoklar).
+  const langRe = /(dubl|altyaz|t[üu]rk[çc]e|ingilizce|english|orijinal|original|\bTR\b|\bEN\b|seslendirme|subtitle|dub\b|sub\b)/i;
+  const attrUrl = (el) => {
+    for (const a of ['data-src', 'data-url', 'data-link', 'data-frame', 'data-embed', 'data-video', 'data-iframe', 'data-player', 'data-href', 'href', 'value']) {
+      const v = el.getAttribute && el.getAttribute(a);
+      if (v && !/^(#|javascript:)/i.test(v) && v.length < 2000) {
+        try { const u = new URL(v, location.href).href; if (/^https?:/i.test(u)) return u; } catch (e) {}
+      }
+    }
+    return '';
+  };
+  document.addEventListener('click', (ev) => {
+    try {
+      let el = ev.target; let n = 0;
+      while (el && n++ < 4) {
+        const t = (el.innerText || el.textContent || el.getAttribute && (el.getAttribute('title') || el.getAttribute('aria-label')) || '').trim().slice(0, 60);
+        if (t && langRe.test(t)) { post({ type: 'source_tab', label: t, url: attrUrl(el) }); return; }
+        el = el.parentElement;
+      }
+    } catch (e) {}
+  }, true);
+  if (window.top === window) {
+    let lastAlts = '';
+    const scanAlts = () => {
+      try {
+        const out = [];
+        document.querySelectorAll('a,button,li,span,div,option').forEach(el => {
+          if (out.length >= 12) return;
+          const t = (el.innerText || el.textContent || '').trim();
+          if (!t || t.length > 40 || !langRe.test(t)) return;
+          const u = attrUrl(el);
+          if (u && u.split('#')[0] !== location.href.split('#')[0]) out.push({ label: t.slice(0, 40), url: u });
+        });
+        document.querySelectorAll('iframe').forEach(f => {
+          const u = f.src || f.getAttribute('data-src') || '';
+          if (/^https?:/i.test(u) && out.length < 16) out.push({ label: (f.title || f.name || '').slice(0, 40), url: u, frame: true });
+        });
+        const key = JSON.stringify(out);
+        if (key !== lastAlts && out.length) { lastAlts = key; post({ type: 'source_alts', items: out }); }
+      } catch (e) {}
+    };
+    let tm = null;
+    const sched = () => { clearTimeout(tm); tm = setTimeout(scanAlts, 1200); };
+    document.addEventListener('DOMContentLoaded', sched);
+    window.addEventListener('load', sched);
+    try { new MutationObserver(sched).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'data-src', 'class'] }); } catch (e) {}
+  }
 })();

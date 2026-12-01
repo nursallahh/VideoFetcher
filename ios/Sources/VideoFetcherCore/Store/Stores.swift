@@ -171,6 +171,8 @@ public struct AppSettings: Codable, Equatable, Sendable, KtCopy {
     public var rememberSiteVolume = true
     /// İndirme bitince oynatıcıya kendiliğinden geç (kapalıyken "Hazır · Oynat" çubuğu çıkar).
     public var autoPlayWhenDone = false
+    /// Ses dili önceliği: "tr" Türkçe (dublaj) önce, "orig" orijinal/İngilizce önce, "any" fark etmez.
+    public var audioPreference = "any"
 
     public init() {}
 
@@ -191,6 +193,7 @@ public struct AppSettings: Codable, Equatable, Sendable, KtCopy {
         subdlKey = v(.subdlKey, d.subdlKey); wyzieKey = v(.wyzieKey, d.wyzieKey); autoSkipIntro = v(.autoSkipIntro, d.autoSkipIntro)
         volumeGuard = v(.volumeGuard, d.volumeGuard); rememberSiteVolume = v(.rememberSiteVolume, d.rememberSiteVolume)
         autoPlayWhenDone = v(.autoPlayWhenDone, d.autoPlayWhenDone)
+        audioPreference = v(.audioPreference, d.audioPreference)
     }
 
     public func encode() -> Data { (try? JSONEncoder().encode(self)) ?? Data() }

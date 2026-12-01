@@ -74,7 +74,7 @@ struct SettingsView: View {
                         .listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 8, trailing: 20))
                 }
                 Section {
-                    link("arrow.down.to.line", "İndirme", s.value.wifiOnly ? "Yalnızca Wi-Fi" : "Tüm ağlar") { SettingsDownloadPage() }
+                    link("arrow.down.to.line", "İndirme", (s.value.audioPreference == "tr" ? "Türkçe önce" : s.value.audioPreference == "orig" ? "Orijinal önce" : "Dil fark etmez") + (s.value.wifiOnly ? " · Yalnızca Wi-Fi" : "")) { SettingsDownloadPage() }
                     link("4k.tv", "Kalite", s.value.preset.label) { SettingsQualityPage() }
                     link("folder", "Kayıt ve dosyalar", location.displayName.map { "\($0) › VideoFetcher" } ?? "Uygulama içi") { SettingsFilesPage() }
                 }
@@ -149,6 +149,12 @@ struct SettingsDownloadPage: View {
                 }
                 Picker("Sonraki bölüm", selection: s.bind(\.nextEpisode)) { ForEach(NextEpisodeMode.allCases, id: \.self) { Text($0.label).tag($0) } }
             }
+            .listRowBackground(VF.surface)
+            Section {
+                Picker("Ses dili önceliği", selection: s.bind(\.audioPreference)) {
+                    Text("Türkçe (dublaj) önce").tag("tr"); Text("Orijinal / İngilizce önce").tag("orig"); Text("Fark etmez").tag("any")
+                }
+            } footer: { Text("Sitede dublaj ve altyazılı seçenekleri varsa uygulama ikisini de arka planda yoklar; yakalananlar bu sıraya göre dizilir, toplu indirmede bu dil seçilir.") }
             .listRowBackground(VF.surface)
         }
     }

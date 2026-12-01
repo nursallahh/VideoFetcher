@@ -23,6 +23,19 @@ public enum Urls {
         return "\(scheme)://\(host)\(path)\(q)"
     }
 
+    /// Kayıt edilebilir alan adı yaklaşığı (eTLD+1): "player.dizi.com.tr" → "dizi.com.tr", "a.b.example.org" → "example.org".
+    public static func siteOf(_ host: String?) -> String? {
+        guard var h = host?.lowercased().trimmed, !h.isEmpty else { return nil }
+        if h.hasPrefix("www.") { h = String(h.dropFirst(4)) }
+        if h.allSatisfy({ $0.isNumber || $0 == "." }) || h.contains(":") { return h }
+        let parts = h.split(separator: ".").map(String.init)
+        guard parts.count > 2 else { return h }
+        let last2 = parts.suffix(2).joined(separator: ".")
+        let multi: Set<String> = ["com.tr", "net.tr", "org.tr", "gen.tr", "biz.tr", "info.tr", "web.tr", "tv.tr", "co.uk", "org.uk", "ac.uk",
+                                  "com.br", "com.au", "co.jp", "co.kr", "com.cn", "com.ru", "co.in", "com.mx", "com.ar", "co.nz", "com.sg", "com.ua"]
+        return multi.contains(last2) ? parts.suffix(3).joined(separator: ".") : last2
+    }
+
     public static func pathOnly(_ url: String) -> String { url.substringBefore("#").substringBefore("?") }
 
     public static func hostOf(_ url: String) -> String? {

@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import WebKit
+import UIKit
 import SwiftUI
 import VideoFetcherCore
 
@@ -27,6 +28,12 @@ import VideoFetcherCore
     var onMeta: ((String, String?, String?) -> Void)?
     var onNotice: ((String) -> Void)?
     var onAdBlocked: ((String) -> Void)?
+    /// Kullanıcı bir ses kaynağı sekmesine dokundu (etiket, varsa adres).
+    var onSourceTab: ((String, String?) -> Void)?
+    /// Sayfadaki ses kaynağı sekmeleri ve oynatıcı çerçeveleri (etiket, adres).
+    var onSourceAlts: (([(String, String)]) -> Void)?
+    /// Alt çerçeve (oynatıcı iframe'i) başka bir adrese geçti.
+    var onFrameNavigated: ((String) -> Void)?
     /// Görünmez tarayıcı: sayfa yüklenince videoları sessizce oynat (bölüm sayfasında akışın görünmesi için).
     var autoplay = false
 
@@ -50,9 +57,15 @@ import VideoFetcherCore
         uc.addUserScript(WKUserScript(source: Self.prefsScript(), injectionTime: .atDocumentStart, forMainFrameOnly: false))
         uc.addUserScript(WKUserScript(source: Self.snifferJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         if let r = Self.sharedRules, SettingsStore.shared.value.adBlock { uc.add(r) }
+        if SettingsStore.shared.value.adBlock {
+            // Açılır pencere ve "arka sekme" reklamları: window.open hiçbir çerçevede pencere açmaz.
+            uc.addUserScript(WKUserScript(source: "try{Object.defineProperty(window,'open',{value:function(){return null},writable:false,configurable:false})}catch(e){window.open=function(){return null}}",
+                                          injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
+        if !hidden { webView.scrollView.refreshControl = refresher; webView.scrollView.bounces = true }
         #if DEBUG
         if #available(iOS 16.4, *) { webView.isInspectable = true }
         #endif
@@ -90,10 +103,37 @@ import VideoFetcherCore
         sharedRules = try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "vf-adblock", encodedContentRuleList: json)
     }
 
-    func load(_ s: String) {
+    func load(_ s: String, referer: String? = nil) {
         seen.removeAll()
         guard let u = URL(string: s) else { return }
-        webView.load(URLRequest(url: u))
+        userNavUntil = Date().addingTimeInterval(10)
+        blockedRedirect = nil
+        var r = URLRequest(url: u)
+        if let referer { r.setValue(referer, forHTTPHeaderField: "Referer") }
+        webView.load(r)
+    }
+
+    /// Sayfayı aşağı çekince yenile.
+    private lazy var refresher: UIRefreshControl = {
+        let rc = UIRefreshControl()
+        rc.tintColor = UIColor(red: 0.88, green: 0.27, blue: 0.23, alpha: 1)
+        rc.addTarget(self, action: #selector(pulled), for: .valueChanged)
+        return rc
+    }()
+    @objc private func pulled() { reload(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.refresher.endRefreshing() } }
+
+    /// Kullanıcının kendi açtığı adres ve onun sunucu yönlendirmeleri için izin süresi.
+    private var userNavUntil = Date.distantPast
+    /// Engellenen başka-site yönlendirmesi (çubukta "Yine de aç" sunulur).
+    @Published var blockedRedirect: String? = nil
+
+    /// Sayfanın kendiliğinden (reklam tıklaması, betik, üst çerçeveyi değiştiren iframe) başka bir siteye geçmesi engellenir.
+    private func isForeignJump(_ action: WKNavigationAction, _ u: URL) -> Bool {
+        guard SettingsStore.shared.value.adBlock, action.targetFrame?.isMainFrame ?? true,
+              action.navigationType != .backForward, action.navigationType != .reload, Date() > userNavUntil,
+              let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let cur = Urls.siteOf(webView.url?.host), let dst = Urls.siteOf(u.host) else { return false }
+        return cur != dst
     }
     func reload() { seen.removeAll(); webView.reload() }
     func stop() { webView.stopLoading() }
@@ -147,6 +187,17 @@ import VideoFetcherCore
         guard let u = action.request.url else { return .cancel }
         let host = u.host
         if SettingsStore.shared.value.adBlock, MediaClassifier.isBlockedAdHost(host) { onAdBlocked?(host ?? ""); return .cancel }
+        if isForeignJump(action, u) {
+            // Doğrudan medya bağlantısıysa yine de aday olarak yakalanır (aşağıda), sayfa değişmez.
+            if let proto = MediaClassifier.classify(u.absoluteString) { emit(u.absoluteString, proto, frameUrl: webView.url?.absoluteString, prefetched: nil) }
+            else { blockedRedirect = u.absoluteString; onAdBlocked?(host ?? "") }
+            return .cancel
+        }
+        if let tf = action.targetFrame, !tf.isMainFrame, u.scheme?.hasPrefix("http") == true, action.navigationType != .backForward {
+            onFrameNavigated?(u.absoluteString)
+        }
+        // Aynı sitede kullanıcının dokunduğu bağlantının sunucu yönlendirmelerine kısa izin.
+        if action.navigationType == .linkActivated, action.targetFrame?.isMainFrame == true { userNavUntil = Date().addingTimeInterval(3) }
         // Doğrudan medya bağlantısına gidiliyorsa sayfa yerine aday olarak yakala.
         if action.targetFrame?.isMainFrame == true, let proto = MediaClassifier.classify(u.absoluteString), proto != .DirectFile || u.pathExtension.lowercased() == "mp4" {
             emit(u.absoluteString, proto, frameUrl: webView.url?.absoluteString, prefetched: nil)
@@ -167,11 +218,25 @@ import VideoFetcherCore
     }
 
     /// Açılır pencereler (window.open / target=_blank): reklam değilse aynı görünümde açılır.
+    /// Yeni pencere/sekme hiçbir zaman açılmaz. Kullanıcının dokunduğu aynı-site bağlantısı aynı görünümde açılır;
+    /// başka siteye giden her şey engellenir (çubukta "Yine de aç" sunulur).
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let u = action.request.url, !(SettingsStore.shared.value.adBlock && MediaClassifier.isBlockedAdHost(u.host)), action.navigationType == .linkActivated {
+        guard let u = action.request.url else { return nil }
+        let adb = SettingsStore.shared.value.adBlock
+        if adb && MediaClassifier.isBlockedAdHost(u.host) { onAdBlocked?(u.host ?? ""); return nil }
+        let sameSite = Urls.siteOf(u.host) == Urls.siteOf(webView.url?.host)
+        if action.navigationType == .linkActivated && (sameSite || !adb) {
             webView.load(action.request)
-        } else if let h = action.request.url?.host { onAdBlocked?(h) }
+        } else if action.navigationType == .linkActivated {
+            blockedRedirect = u.absoluteString
+        }
         return nil
+    }
+
+    /// Engellenen adresi kullanıcı isteğiyle açar.
+    func allowBlocked() {
+        guard let s = blockedRedirect else { return }
+        load(s)
     }
 
     // MARK: Betik mesajları
@@ -200,11 +265,20 @@ import VideoFetcherCore
                 else if let p = MediaClassifier.classify(u) { emit(u, p, frameUrl: frameUrl, prefetched: nil) }
                 else if jStr(o["type"]) == "video_element_src" { emit(u, .DirectFile, frameUrl: frameUrl, prefetched: nil) }
             }
+        case "source_tab":
+            onSourceTab?(jStr(o["label"])?.take(60) ?? "", jStr(o["url"])?.nilIfBlank)
+        case "source_alts":
+            let items = jList(o["items"]).compactMap { jMap($0) }.compactMap { m -> (String, String)? in
+                guard let u = jStr(m["url"]), u.hasPrefix("http") else { return nil }
+                return (jStr(m["label"])?.take(40) ?? "", u)
+            }
+            if !items.isEmpty { onSourceAlts?(items) }
         default: break
         }
     }
 
-    private func mediaKey(_ u: String) -> String { (Urls.hostOf(u) ?? "") + Urls.pathOnly(u) }
+    /// Sorgu dahil: aynı yoldaki farklı dil/sürüm akışları (…/master.m3u8?lang=en) ayrı sayılır.
+    private func mediaKey(_ u: String) -> String { u.substringBefore("#") }
 
     private func emit(_ url: String, _ proto: VideoFetcherCore.StreamProtocol, frameUrl: String?, prefetched: String?) {
         if MediaClassifier.isBlockedAdHost(Urls.hostOf(url)) { return }
