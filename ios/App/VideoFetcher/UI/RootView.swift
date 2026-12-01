@@ -91,8 +91,14 @@ struct MessageBar: View {
 /// Üst bilgi çubukları: panoda bağlantı, sonraki bölüm sorusu, toplu indirme ilerlemesi.
 struct TopBanners: View {
     @EnvironmentObject var app: AppModel
+    @ObservedObject var location = LibraryLocation.shared
     var body: some View {
         VStack(spacing: 8) {
+            if location.needsReauthorization && app.tab != .settings {
+                Banner(icon: "folder.badge.questionmark", text: "Kayıt klasörüne yeniden izin verin; dosyalarınız orada duruyor.") {
+                    Button("Ayarlar") { app.tab = .settings }
+                }
+            }
             if let r = app.readyToPlay {
                 Banner(icon: "play.fill", text: "Hazır: \(r.name)") {
                     Button("Oynat") { app.readyToPlay = nil; app.playing = r }

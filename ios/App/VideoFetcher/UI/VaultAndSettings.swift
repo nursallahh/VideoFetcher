@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import VideoFetcherCore
 
 /// Şifreli kasa ekranı.
@@ -61,6 +62,9 @@ struct SettingsView: View {
     @ObservedObject var s = SettingsStore.shared
     @EnvironmentObject var app: AppModel
     @State private var showVault = false
+    @State private var pickFolder = false
+    @State private var moveExisting = true
+    @ObservedObject var location = LibraryLocation.shared
 
     func bind<T>(_ kp: WritableKeyPath<AppSettings, T>) -> Binding<T> {
         Binding(get: { s.value[keyPath: kp] }, set: { v in s.update { $0[keyPath: kp] = v } })
@@ -77,6 +81,22 @@ struct SettingsView: View {
                             Image(systemName: "chevron.right").font(.footnote).foregroundStyle(VF.ink3)
                         }
                     }
+                }
+                Section {
+                    HStack {
+                        Text("Kayıt yeri").foregroundStyle(VF.ink2)
+                        Spacer()
+                        Text(location.displayName.map { "\($0) › VideoFetcher" } ?? "Uygulama içi").foregroundStyle(location.displayName == nil ? VF.amber : VF.ink).lineLimit(1)
+                    }
+                    if location.needsReauthorization {
+                        Text("Uygulama yeniden yüklendi: dosyalarınız seçtiğiniz klasörde duruyor. Görünmeleri için aynı klasörü bir kez daha seçin.")
+                            .font(VF.body(12)).foregroundStyle(VF.amber)
+                    }
+                    Toggle("Mevcut dosyaları yeni yere taşı", isOn: $moveExisting).tint(VF.red)
+                    Button(location.displayName == nil ? "Uygulama dışında bir klasör seç…" : "Başka klasör seç…") { pickFolder = true }
+                    if location.displayName != nil { Button("Uygulama içine dön", role: .destructive) { location.reset(); app.refreshLibrary() } }
+                } header: { Text("Dosyalar") } footer: {
+                    Text("iOS uygulamayı silince uygulamanın içindeki her şeyi siler. Dosyalar uygulamasında \"iPhone'umda\" altında (ya da iCloud Drive'da) bir klasör seçerseniz videolar uygulama silinse de orada kalır. Ayarlar, yer imleri, izleme konumları ve giriş bilgileri ayrıca cihazın anahtar zincirine yedeklenir ve yeniden yüklemede geri gelir.")
                 }
                 Section("Kalite") {
                     Picker("Wi-Fi'da", selection: bind(\.preset)) { ForEach(QualityPreset.allCases, id: \.self) { Text($0.label).tag($0) } }
@@ -125,6 +145,10 @@ struct SettingsView: View {
             .tint(VF.red)
             .navigationTitle("Ayarlar")
             .sheet(isPresented: $showVault) { VaultView().preferredColorScheme(.dark) }
+            .fileImporter(isPresented: $pickFolder, allowedContentTypes: [.folder]) { r in
+                guard case .success(let u) = r else { return }
+                if let e = location.choose(u, moveExisting: moveExisting) { app.message = e } else { app.message = "Kayıt yeri: \(u.lastPathComponent) › VideoFetcher"; app.refreshLibrary() }
+            }
         }
     }
 }
