@@ -1,0 +1,108 @@
+name: VideoFetcher
+options:
+  bundleIdPrefix: io.github.nursallahh
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  developmentLanguage: tr
+
+packages:
+  VideoFetcherCore:
+    path: ..
+
+settings:
+  base:
+    MARKETING_VERSION: "0.13.2"
+    CURRENT_PROJECT_VERSION: "21"
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+
+targets:
+  VideoFetcher:
+    type: application
+    platform: iOS
+    sources:
+      - path: VideoFetcher
+    dependencies:
+      - package: VideoFetcherCore
+      - target: VideoFetcherShare
+        embed: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.nursallahh.videofetcher
+        PRODUCT_NAME: VideoFetcher
+        INFOPLIST_FILE: VideoFetcher/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: VideoFetcher/Info.plist
+      properties:
+        CFBundleDisplayName: VideoFetcher
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # Dosyalar uygulamasında "iPhone'umda › VideoFetcher" olarak görünür.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIBackgroundModes: [audio, fetch, processing]
+        BGTaskSchedulerPermittedIdentifiers: [io.github.nursallahh.videofetcher.resume]
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsArbitraryLoadsInWebContent: true
+        NSPhotoLibraryAddUsageDescription: İndirilen videoları Fotoğraflar'a kaydetmek için.
+        NSFaceIDUsageDescription: Şifreli kasayı açmak için.
+        NSLocalNetworkUsageDescription: AirPlay ile TV'ye yansıtmak için.
+        CFBundleURLTypes:
+          - CFBundleURLName: io.github.nursallahh.videofetcher
+            CFBundleURLSchemes: [videofetcher]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Video
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.movie, public.mpeg-4, com.apple.quicktime-movie, public.mpeg-2-transport-stream]
+          - CFBundleTypeName: Altyazı
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.plain-text, public.text]
+
+  # "Paylaş → VideoFetcher": Safari ve diğer uygulamalardan bağlantı gönderme.
+  VideoFetcherShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.nursallahh.videofetcher.share
+        PRODUCT_NAME: VideoFetcherShare
+        INFOPLIST_FILE: ShareExtension/Info.plist
+        # Uzantıdan ana uygulamayı açabilmek için (UIApplication.open).
+        APPLICATION_EXTENSION_API_ONLY: NO
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: VideoFetcher
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+
+schemes:
+  VideoFetcher:
+    build:
+      targets:
+        VideoFetcher: all
+    run:
+      config: Debug
+    archive:
+      config: Release

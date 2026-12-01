@@ -1,0 +1,114 @@
+import SwiftUI
+import VideoFetcherCore
+
+/// Şifreli kasa ekranı.
+struct VaultView: View {
+    @EnvironmentObject var app: AppModel
+    @ObservedObject var vault = Vault.shared
+    @State private var busy = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if !vault.unlocked {
+                    VStack(spacing: 16) {
+                        Image(systemName: "lock.shield").font(.system(size: 56)).foregroundStyle(.tint)
+                        Text("Şifreli kasa").font(.title2.bold())
+                        Text("Dosyalar AES-256 ile şifrelenir; anahtar yalnızca bu cihazda, Face ID / parola ile açılır. Uygulama arka plana geçince kasa kilitlenir.")
+                            .multilineTextAlignment(.center).foregroundStyle(.secondary).padding(.horizontal)
+                        Button { Task { if let e = await vault.unlock() { app.message = e } } } label: { Label("Kilidi aç", systemImage: "faceid") }.buttonStyle(.borderedProminent)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        if vault.items.isEmpty { Text("Kasa boş. Dosyalarım'da bir dosyaya basılı tutup \"Kasaya taşı\"yı seçin.").foregroundStyle(.secondary) }
+                        ForEach(vault.items) { it in
+                            HStack {
+                                Image(systemName: "lock.doc").foregroundStyle(.tint)
+                                VStack(alignment: .leading) { Text(it.name).lineLimit(1); Text(Format.bytes(it.size)).font(.caption).foregroundStyle(.secondary) }
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture { open(it) }
+                            .swipeActions { Button(role: .destructive) { vault.delete(it) } label: { Label("Sil", systemImage: "trash") } }
+                            .contextMenu {
+                                Button { open(it) } label: { Label("Aç", systemImage: "play") }
+                                Button { Task { if let u = try? await vault.export(it) { app.message = "Kasadan çıkarıldı: \(u.lastPathComponent)"; app.refreshLibrary() } } } label: { Label("Kasadan çıkar", systemImage: "lock.open") }
+                                Button(role: .destructive) { vault.delete(it) } label: { Label("Sil", systemImage: "trash") }
+                            }
+                        }
+                    }
+                    .toolbar { ToolbarItem(placement: .primaryAction) { Button { vault.lock() } label: { Label("Kilitle", systemImage: "lock") } } }
+                    .overlay { if busy { ProgressView("Açılıyor…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
+                }
+            }
+            .navigationTitle("Kasa")
+        }
+    }
+
+    private func open(_ it: VaultItem) {
+        busy = true
+        Task {
+            defer { busy = false }
+            guard let u = try? await vault.open(it) else { app.message = "Açılamadı"; return }
+            app.playing = LibraryItem(url: u, name: it.name, size: it.size, modified: Date(), isAudio: LibraryStore.audioExt.contains(u.pathExtension.lowercased()))
+        }
+    }
+}
+
+/// Ayarlar (Android `SettingsScreen`).
+struct SettingsView: View {
+    @ObservedObject var s = SettingsStore.shared
+    @EnvironmentObject var app: AppModel
+
+    func bind<T>(_ kp: WritableKeyPath<AppSettings, T>) -> Binding<T> {
+        Binding(get: { s.value[keyPath: kp] }, set: { v in s.update { $0[keyPath: kp] = v } })
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Kalite") {
+                    Picker("Wi-Fi'da", selection: bind(\.preset)) { ForEach(QualityPreset.allCases, id: \.self) { Text($0.label).tag($0) } }
+                    Picker("Mobil veride", selection: bind(\.mobilePreset)) { ForEach(QualityPreset.allCases, id: \.self) { Text($0.label).tag($0) } }
+                }
+                Section {
+                    Toggle("Yalnızca Wi-Fi'da indir", isOn: bind(\.wifiOnly))
+                    Stepper("Aynı anda \(s.value.maxConcurrent) indirme", value: bind(\.maxConcurrent), in: 1...3)
+                    Picker("Hız sınırı", selection: bind(\.speedLimitKBps)) {
+                        Text("Sınırsız").tag(0); Text("512 KB/sn").tag(512); Text("1 MB/sn").tag(1024); Text("2 MB/sn").tag(2048); Text("5 MB/sn").tag(5120); Text("10 MB/sn").tag(10240)
+                    }
+                    Toggle("Ağ gelince otomatik yeniden dene", isOn: bind(\.autoRetryOnNetwork))
+                    Picker("Sonraki bölüm", selection: bind(\.nextEpisode)) { ForEach(NextEpisodeMode.allCases, id: \.self) { Text($0.label).tag($0) } }
+                } header: { Text("İndirme") } footer: { Text("iOS uygulamaları arka planda yalnızca kısa süre çalıştırır: uzun indirmeler uygulama açıkken sürer, kapanınca kaldığı yerden devam eder.") }
+                Section("Kayıt") {
+                    TextField("Dosya adı şablonu", text: bind(\.fileNameTemplate)).textInputAutocapitalization(.never)
+                    Text("Alanlar: {başlık} {kalite} {tarih} {saat} {site}").font(.caption).foregroundStyle(.secondary)
+                    Toggle("Dizileri \"Dizi/Sezon 01\" klasörlerine ayır", isOn: bind(\.seriesFolders))
+                    Toggle("Dizi/film adını internetten doğrula", isOn: bind(\.onlineNames))
+                    Toggle("Ayrıca Fotoğraflar'a kaydet", isOn: bind(\.saveToPhotos))
+                }
+                Section {
+                    Toggle("Altyazı indir", isOn: bind(\.saveSubtitles))
+                    Picker("Altyazı dili", selection: bind(\.preferredSubtitleLanguage)) { Text("Türkçe").tag("tr"); Text("İngilizce").tag("en"); Text("Türkçe, yoksa İngilizce").tag("tr,en") }
+                    Toggle("Sitede yoksa internetten bul", isOn: bind(\.onlineSubtitles))
+                    TextField("SubDL anahtarı (isteğe bağlı)", text: bind(\.subdlKey)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Wyzie Subs anahtarı (isteğe bağlı)", text: bind(\.wyzieKey)).textInputAutocapitalization(.never).autocorrectionDisabled()
+                } header: { Text("Altyazı") } footer: { Text("Anahtarlar yalnızca bu cihazda saklanır; uygulamaya gömülü anahtar yoktur.") }
+                Section("Oynatıcı") {
+                    Toggle("Girişi sormadan atla", isOn: bind(\.autoSkipIntro))
+                    Toggle("Ses koruması (yüksek seste kıs)", isOn: bind(\.volumeGuard))
+                    Toggle("Sitelerdeki ses düzeyini hatırla", isOn: bind(\.rememberSiteVolume))
+                }
+                Section("Tarayıcı") {
+                    Toggle("Reklam ve açılır pencere engelleyici", isOn: bind(\.adBlock))
+                    Toggle("Panodaki bağlantıyı öner", isOn: bind(\.clipboardWatch))
+                }
+                Section("Hakkında") {
+                    LabeledContent("Sürüm", value: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?") + " (iOS)")
+                    Link("Kaynak kodu (GitHub)", destination: URL(string: "https://github.com/nursallahh/videofetcher")!)
+                    Text("DRM ile korunan içerik indirilemez. Yalnızca indirme hakkınız olan içerikleri indirin.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Ayarlar")
+        }
+    }
+}
